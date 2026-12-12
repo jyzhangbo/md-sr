@@ -1,0 +1,65 @@
+name: Build and Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          Remove-Item -Path .npmrc -ErrorAction SilentlyContinue
+          npm ci --no-audit --no-fund
+
+      - name: Typecheck and unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build application and Windows NSIS installer
+        run: |
+          npm run build
+          npx electron-builder --win nsis
+
+      - name: Create GitHub Release and upload installer
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MD-SR ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          body: |
+            ## MD-SR ${{ github.ref_name }}
+
+            面向 Windows 的极简类 Typora Markdown 桌面写作与展示客户端。
+
+            ### 核心功能
+            - Typora 式纯所见即所得（WYSIWYG）与 `Ctrl+/` CodeMirror 6 源码模式无缝切换
+            - 完整 GFM 语法 + 可视化表格工具栏 + 代码块增强（语法高亮 / 语言切换 / 行号 / 一键复制）
+            - KaTeX 行内与块级数学公式、Mermaid 图表（点击编辑、失焦即时渲染）
+            - 一体化无边框窗口、可折叠左侧文件树/大纲栏与**大纲拖拽整节重排**
+            - 专注模式（`F8`）、打字机模式（`F9`）、文内查找替换（`Ctrl+F/H`）
+            - 粘贴截图/拖入图片自动保存至本地相对路径目录
+            - 5 套内置主题（GitHub / Night / Newsprint / Vue / Pixyll）+ 自定义 CSS 主题目录
+            - 导出保留主题、公式与图表的 PDF（`Ctrl+Shift+E`）
+            - Windows NSIS 安装程序，支持 `.md` / `.markdown` 默认文件关联
+
+            ### 下载与安装
+            直接下载下方 `MD-SR-Setup-*.exe` 安装包运行即可。
+          files: |
+            release/MD-SR-Setup-*.exe
+            release/MD-SR-Setup-*.exe.blockmap
