@@ -34,7 +34,7 @@ jobs:
       - name: Build application and Windows NSIS installer
         run: |
           npm run build
-          npx electron-builder --win nsis
+          npx electron-builder --win nsis --publish never
 
       - name: Create GitHub Release and upload installer
         uses: softprops/action-gh-release@v2
