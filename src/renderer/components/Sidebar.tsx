@@ -1,0 +1,434 @@
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  ChevronDown,
+  ChevronRight,
+  FilePlus,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GripVertical,
+  ListTree,
+  RefreshCw
+} from 'lucide-react'
+import type { FileTreeNode, OutlineItem } from '@shared/types'
+import { useAppStore } from '../stores/appStore'
+import type { DropPosition } from '../editor/outlineMove'
+
+interface SidebarProps {
+  onOpenFilePath: (filePath: string) => void
+  onOpenFolder: () => void
+  onRefreshFolder: () => void
+  onSelectOutline: (pos: number) => void
+  onMoveOutlineSection: (source: OutlineItem, target: OutlineItem, position: DropPosition) => void
+}
+
+interface ContextMenuState {
+  x: number
+  y: number
+  node: FileTreeNode
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  onOpenFilePath,
+  onOpenFolder,
+  onRefreshFolder,
+  onSelectOutline,
+  onMoveOutlineSection
+}) => {
+  const prefs = useAppStore((s) => s.prefs)
+  const patchPrefs = useAppStore((s) => s.patchPrefs)
+  const setSidebarTab = useAppStore((s) => s.setSidebarTab)
+  const workspaceFolder = useAppStore((s) => s.workspaceFolder)
+  const fileTree = useAppStore((s) => s.fileTree)
+  const activeFilePath = useAppStore((s) => s.filePath)
+  const outline = useAppStore((s) => s.outline)
+  const activeHeadingIndex = useAppStore((s) => s.activeHeadingIndex)
+  const mode = useAppStore((s) => s.mode)
+  const showToast = useAppStore((s) => s.showToast)
+
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set())
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null)
+  const [inlinePrompt, setInlinePrompt] = useState<{
+    kind: 'new-file' | 'new-folder' | 'rename'
+    parentOrTarget: string
+    value: string
+  } | null>(null)
+
+  // Outline drag state
+  const [dragSourceIdx, setDragSourceIdx] = useState<number | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ idx: number; pos: DropPosition } | null>(null)
+
+  // Sidebar resize drag
+  const resizingRef = useRef(false)
+  const widthRef = useRef(prefs.sidebarWidth)
+  widthRef.current = prefs.sidebarWidth
+
+  useEffect(() => {
+    const closeCtx = () => setCtxMenu(null)
+    window.addEventListener('click', closeCtx)
+    return () => window.removeEventListener('click', closeCtx)
+  }, [])
+
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault()
+    resizingRef.current = true
+    const startX = e.clientX
+    const startW = widthRef.current
+
+    const onMove = (ev: MouseEvent) => {
+      if (!resizingRef.current) return
+      const next = Math.min(440, Math.max(180, startW + (ev.clientX - startX)))
+      useAppStore.setState((s) => ({ prefs: { ...s.prefs, sidebarWidth: next } }))
+    }
+
+    const onUp = () => {
+      if (!resizingRef.current) return
+      resizingRef.current = false
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+      void patchPrefs({ sidebarWidth: useAppStore.getState().prefs.sidebarWidth })
+    }
+
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }
+
+  const toggleDir = (dirPath: string) => {
+    setExpandedDirs((prev) => {
+      const next = new Set(prev)
+      if (next.has(dirPath)) next.delete(dirPath)
+      else next.add(dirPath)
+      return next
+    })
+  }
+
+  const submitInlinePrompt = async () => {
+    if (!inlinePrompt) return
+    const name = inlinePrompt.value.trim()
+    if (!name) {
+      setInlinePrompt(null)
+      return
+    }
+    try {
+      if (inlinePrompt.kind === 'new-file') {
+        const created = await window.mdsr.createFile(inlinePrompt.parentOrTarget, name)
+        onRefreshFolder()
+        onOpenFilePath(created)
+      } else if (inlinePrompt.kind === 'new-folder') {
+        await window.mdsr.createFolder(inlinePrompt.parentOrTarget, name)
+        onRefreshFolder()
+      } else if (inlinePrompt.kind === 'rename') {
+        await window.mdsr.renamePath(inlinePrompt.parentOrTarget, name)
+        onRefreshFolder()
+      }
+    } catch (err) {
+      showToast(`操作失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setInlinePrompt(null)
+    }
+  }
+
+  const renderTreeNodes = (nodes: FileTreeNode[], depth = 0): React.ReactNode => {
+    return nodes.map((node) => {
+      const isExpanded = expandedDirs.has(node.path)
+      const isActive =
+        !node.isDirectory &&
+        activeFilePath !== null &&
+        activeFilePath.toLowerCase() === node.path.toLowerCase()
+
+      return (
+        <div key={node.path}>
+          <div
+            className={`mdsr-tree-row ${isActive ? 'active' : ''}`}
+            style={{ paddingLeft: `${10 + depth * 14}px` }}
+            title={node.path}
+            onClick={() => {
+              if (node.isDirectory) toggleDir(node.path)
+              else onOpenFilePath(node.path)
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setCtxMenu({ x: e.clientX, y: e.clientY, node })
+            }}
+          >
+            {node.isDirectory ? (
+              <>
+                <span className="mdsr-tree-chevron">
+                  {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                </span>
+                {isExpanded ? (
+                  <FolderOpen size={14} className="mdsr-tree-icon folder" />
+                ) : (
+                  <Folder size={14} className="mdsr-tree-icon folder" />
+                )}
+              </>
+            ) : (
+              <>
+                <span className="mdsr-tree-chevron" />
+                <FileText size={14} className="mdsr-tree-icon file" />
+              </>
+            )}
+            <span className="mdsr-tree-name">{node.name}</span>
+          </div>
+          {node.isDirectory && isExpanded && node.children && node.children.length > 0 && (
+            <div>{renderTreeNodes(node.children, depth + 1)}</div>
+          )}
+        </div>
+      )
+    })
+  }
+
+  if (!prefs.sidebarVisible) return null
+
+  const workspaceTitle = workspaceFolder
+    ? workspaceFolder.split(/[\\/]/).filter(Boolean).pop() || workspaceFolder
+    : null
+
+  return (
+    <aside
+      className="mdsr-sidebar no-print"
+      style={{ width: `${prefs.sidebarWidth}px` }}
+    >
+      <div className="mdsr-sidebar-tabs">
+        <button
+          type="button"
+          className={prefs.sidebarTab === 'files' ? 'active' : ''}
+          onClick={() => setSidebarTab('files')}
+        >
+          文件
+        </button>
+        <button
+          type="button"
+          className={prefs.sidebarTab === 'outline' ? 'active' : ''}
+          onClick={() => setSidebarTab('outline')}
+        >
+          大纲
+        </button>
+      </div>
+
+      {prefs.sidebarTab === 'files' ? (
+        <div className="mdsr-sidebar-body">
+          {workspaceFolder ? (
+            <>
+              <div className="mdsr-workspace-header">
+                <span className="mdsr-workspace-name" title={workspaceFolder}>
+                  {workspaceTitle}
+                </span>
+                <div className="mdsr-workspace-actions">
+                  <button
+                    type="button"
+                    title="新建 Markdown 文件"
+                    onClick={() =>
+                      setInlinePrompt({
+                        kind: 'new-file',
+                        parentOrTarget: workspaceFolder,
+                        value: '新建文档.md'
+                      })
+                    }
+                  >
+                    <FilePlus size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    title="新建文件夹"
+                    onClick={() =>
+                      setInlinePrompt({
+                        kind: 'new-folder',
+                        parentOrTarget: workspaceFolder,
+                        value: '新文件夹'
+                      })
+                    }
+                  >
+                    <FolderPlus size={14} />
+                  </button>
+                  <button type="button" title="刷新目录" onClick={onRefreshFolder}>
+                    <RefreshCw size={13} />
+                  </button>
+                  <button type="button" title="切换文件夹" onClick={onOpenFolder}>
+                    <FolderOpen size={14} />
+                  </button>
+                </div>
+              </div>
+
+              {inlinePrompt && (
+                <div className="mdsr-inline-prompt">
+                  <input
+                    autoFocus
+                    value={inlinePrompt.value}
+                    onChange={(e) => setInlinePrompt({ ...inlinePrompt, value: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void submitInlinePrompt()
+                      if (e.key === 'Escape') setInlinePrompt(null)
+                    }}
+                    onBlur={() => setInlinePrompt(null)}
+                  />
+                </div>
+              )}
+
+              <div className="mdsr-tree-scroll">
+                {fileTree.length > 0 ? (
+                  renderTreeNodes(fileTree)
+                ) : (
+                  <div className="mdsr-sidebar-empty">当前目录下暂无 Markdown 文件</div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="mdsr-sidebar-empty-box">
+              <FolderOpen size={28} strokeWidth={1.5} />
+              <p>尚未打开工作区文件夹</p>
+              <button type="button" className="mdsr-primary-btn" onClick={onOpenFolder}>
+                打开文件夹
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="mdsr-sidebar-body">
+          <div className="mdsr-outline-hint">
+            <ListTree size={13} />
+            <span>{mode === 'wysiwyg' ? '拖动标题可重排整节内容' : '切回所见即所得可拖拽重排'}</span>
+          </div>
+          <div className="mdsr-outline-scroll">
+            {outline.length === 0 ? (
+              <div className="mdsr-sidebar-empty">当前文档暂无标题大纲</div>
+            ) : (
+              outline.map((item, idx) => {
+                const isDragging = dragSourceIdx === idx
+                const isDropBefore = dropTarget?.idx === idx && dropTarget.pos === 'before'
+                const isDropAfter = dropTarget?.idx === idx && dropTarget.pos === 'after'
+
+                return (
+                  <div
+                    key={item.id}
+                    draggable={mode === 'wysiwyg'}
+                    className={`mdsr-outline-item level-${item.level} ${
+                      activeHeadingIndex === idx ? 'active' : ''
+                    } ${isDragging ? 'dragging' : ''} ${isDropBefore ? 'drop-before' : ''} ${
+                      isDropAfter ? 'drop-after' : ''
+                    }`}
+                    style={{ paddingLeft: `${10 + (item.level - 1) * 14}px` }}
+                    onClick={() => onSelectOutline(item.pos)}
+                    onDragStart={(e) => {
+                      if (mode !== 'wysiwyg') return
+                      setDragSourceIdx(idx)
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', String(idx))
+                    }}
+                    onDragOver={(e) => {
+                      if (dragSourceIdx === null || dragSourceIdx === idx) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = 'move'
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      const pos: DropPosition =
+                        e.clientY - rect.top < rect.height / 2 ? 'before' : 'after'
+                      setDropTarget({ idx, pos })
+                    }}
+                    onDragLeave={() => {
+                      setDropTarget((prev) => (prev?.idx === idx ? null : prev))
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (dragSourceIdx !== null && dragSourceIdx !== idx && dropTarget) {
+                        const source = outline[dragSourceIdx]
+                        const target = outline[idx]
+                        if (source && target) {
+                          onMoveOutlineSection(source, target, dropTarget.pos)
+                        }
+                      }
+                      setDragSourceIdx(null)
+                      setDropTarget(null)
+                    }}
+                    onDragEnd={() => {
+                      setDragSourceIdx(null)
+                      setDropTarget(null)
+                    }}
+                  >
+                    {mode === 'wysiwyg' && (
+                      <GripVertical size={12} className="mdsr-outline-grip" />
+                    )}
+                    <span className="mdsr-outline-text">{item.text}</span>
+                  </div>
+                )
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {ctxMenu && (
+        <div
+          className="mdsr-context-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {!ctxMenu.node.isDirectory && (
+            <button
+              type="button"
+              onClick={() => {
+                void window.mdsr.openNewWindow(ctxMenu.node.path)
+                setCtxMenu(null)
+              }}
+            >
+              在新窗口中打开
+            </button>
+          )}
+          {ctxMenu.node.isDirectory && (
+            <button
+              type="button"
+              onClick={() => {
+                setInlinePrompt({
+                  kind: 'new-file',
+                  parentOrTarget: ctxMenu.node.path,
+                  value: '新建文档.md'
+                })
+                setCtxMenu(null)
+              }}
+            >
+              在此新建文档
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setInlinePrompt({
+                kind: 'rename',
+                parentOrTarget: ctxMenu.node.path,
+                value: ctxMenu.node.name
+              })
+              setCtxMenu(null)
+            }}
+          >
+            重命名
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void window.mdsr.showInExplorer(ctxMenu.node.path)
+              setCtxMenu(null)
+            }}
+          >
+            在文件资源管理器中显示
+          </button>
+          <div className="mdsr-dropdown-sep" />
+          <button
+            type="button"
+            className="danger"
+            onClick={async () => {
+              const target = ctxMenu.node.path
+              setCtxMenu(null)
+              await window.mdsr.deletePath(target)
+              onRefreshFolder()
+              showToast('已移至回收站')
+            }}
+          >
+            移至回收站
+          </button>
+        </div>
+      )}
+
+      <div className="mdsr-sidebar-resizer" onMouseDown={startResize} />
+    </aside>
+  )
+}

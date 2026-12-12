@@ -1,0 +1,263 @@
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import path from 'path'
+import type { AppPreferences, ImageSaveMode, PdfExportOptions } from '@shared/types'
+import {
+  loadPreferences,
+  recordRecentFile,
+  recordRecentFolder,
+  updatePreferences
+} from '../services/configStore'
+import {
+  createMarkdownFile,
+  createSubFolder,
+  readDirectoryTree,
+  readDocument,
+  renameFileOrFolder,
+  trashFileOrFolder,
+  writeDocument
+} from '../services/fileService'
+import { markSelfWrite, unwatchWindowFile, watchWindowFile } from '../services/fileWatcher'
+import { copyImageToAssets, saveImageFromBase64 } from '../services/assetService'
+import { listCustomThemes, openThemesFolder } from '../services/themeService'
+import { exportWindowToPdf } from '../services/pdfService'
+
+export interface WindowLifecycleHooks {
+  createWindow: (filePath?: string) => BrowserWindow
+  getLaunchFileForWindow: (windowId: number) => string | null
+  allowWindowClose: (windowId: number) => void
+}
+
+function getSenderWindow(event: Electron.IpcMainInvokeEvent): BrowserWindow | null {
+  return BrowserWindow.fromWebContents(event.sender)
+}
+
+export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
+  // Window controls
+  ipcMain.handle('window:minimize', (event) => {
+    getSenderWindow(event)?.minimize()
+  })
+
+  ipcMain.handle('window:toggle-maximize', (event) => {
+    const win = getSenderWindow(event)
+    if (!win) return false
+    if (win.isMaximized()) {
+      win.unmaximize()
+      return false
+    } else {
+      win.maximize()
+      return true
+    }
+  })
+
+  ipcMain.handle('window:close', (event) => {
+    getSenderWindow(event)?.close()
+  })
+
+  ipcMain.handle('window:force-close', (event) => {
+    const win = getSenderWindow(event)
+    if (!win) return
+    hooks.allowWindowClose(win.id)
+    win.close()
+  })
+
+  ipcMain.handle('window:is-maximized', (event) => {
+    return getSenderWindow(event)?.isMaximized() ?? false
+  })
+
+  ipcMain.handle('window:open-new', (_event, filePath?: string) => {
+    hooks.createWindow(filePath)
+  })
+
+  ipcMain.handle('window:set-title', (event, title: string) => {
+    getSenderWindow(event)?.setTitle(title)
+  })
+
+  ipcMain.handle('window:get-launch-file', (event) => {
+    const win = getSenderWindow(event)
+    if (!win) return null
+    return hooks.getLaunchFileForWindow(win.id)
+  })
+
+  // File operations
+  ipcMain.handle('file:open-dialog', async (event) => {
+    const win = getSenderWindow(event)
+    const result = await dialog.showOpenDialog(win ?? BrowserWindow.getFocusedWindow()!, {
+      title: '打开 Markdown 文档',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Markdown 文档', extensions: ['md', 'markdown', 'mdown', 'mkd', 'txt'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    const filePath = result.filePaths[0]
+    const doc = await readDocument(filePath)
+    await recordRecentFile(filePath)
+    return doc
+  })
+
+  ipcMain.handle('file:open-folder-dialog', async (event) => {
+    const win = getSenderWindow(event)
+    const result = await dialog.showOpenDialog(win ?? BrowserWindow.getFocusedWindow()!, {
+      title: '打开工作区文件夹',
+      properties: ['openDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    const folderPath = result.filePaths[0]
+    await recordRecentFolder(folderPath)
+    return folderPath
+  })
+
+  ipcMain.handle('file:read', async (_event, filePath: string) => {
+    const doc = await readDocument(filePath)
+    await recordRecentFile(filePath)
+    return doc
+  })
+
+  ipcMain.handle('file:save', async (_event, filePath: string, content: string) => {
+    markSelfWrite(filePath)
+    await writeDocument(filePath, content)
+    await recordRecentFile(filePath)
+    return { ok: true }
+  })
+
+  ipcMain.handle(
+    'file:save-as-dialog',
+    async (event, defaultName: string, content: string) => {
+      const win = getSenderWindow(event)
+      const result = await dialog.showSaveDialog(win ?? BrowserWindow.getFocusedWindow()!, {
+        title: '保存 Markdown 文档',
+        defaultPath: defaultName || '未命名.md',
+        filters: [
+          { name: 'Markdown 文档', extensions: ['md', 'markdown'] },
+          { name: '文本文件', extensions: ['txt'] }
+        ]
+      })
+      if (result.canceled || !result.filePath) return null
+      markSelfWrite(result.filePath)
+      await writeDocument(result.filePath, content)
+      await recordRecentFile(result.filePath)
+      return {
+        filePath: result.filePath,
+        name: path.basename(result.filePath),
+        content
+      }
+    }
+  )
+
+  ipcMain.handle('file:read-dir', async (_event, dirPath: string) => {
+    return readDirectoryTree(dirPath)
+  })
+
+  ipcMain.handle('file:create-file', async (_event, parentDir: string, fileName: string) => {
+    return createMarkdownFile(parentDir, fileName)
+  })
+
+  ipcMain.handle('file:create-folder', async (_event, parentDir: string, folderName: string) => {
+    return createSubFolder(parentDir, folderName)
+  })
+
+  ipcMain.handle('file:rename', async (_event, oldPath: string, newName: string) => {
+    return renameFileOrFolder(oldPath, newName)
+  })
+
+  ipcMain.handle('file:delete', async (_event, targetPath: string) => {
+    await trashFileOrFolder(targetPath)
+  })
+
+  ipcMain.handle('file:show-in-explorer', async (_event, targetPath: string) => {
+    shell.showItemInFolder(targetPath)
+  })
+
+  ipcMain.handle('file:open-external', async (_event, url: string) => {
+    if (/^https?:\/\//i.test(url) || /^mailto:/i.test(url)) {
+      await shell.openExternal(url)
+    }
+  })
+
+  ipcMain.handle('file:confirm-unsaved', async (event, fileName: string) => {
+    const win = getSenderWindow(event)
+    const result = await dialog.showMessageBox(win ?? BrowserWindow.getFocusedWindow()!, {
+      type: 'question',
+      title: 'MD-SR',
+      message: `是否保存对「${fileName}」的更改？`,
+      detail: '如果不保存，当前未保存的修改将会丢失。',
+      buttons: ['保存', '不保存', '取消'],
+      defaultId: 0,
+      cancelId: 2
+    })
+    if (result.response === 0) return 'save'
+    if (result.response === 1) return 'discard'
+    return 'cancel'
+  })
+
+  // File watcher
+  ipcMain.handle('file:watch', async (event, filePath: string) => {
+    const win = getSenderWindow(event)
+    if (!win) return
+    await watchWindowFile(win.id, filePath, (changedPath) => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('file:external-change', changedPath)
+      }
+    })
+  })
+
+  ipcMain.handle('file:unwatch', async (event) => {
+    const win = getSenderWindow(event)
+    if (!win) return
+    await unwatchWindowFile(win.id)
+  })
+
+  // Image assets
+  ipcMain.handle(
+    'asset:save-buffer',
+    async (
+      _event,
+      docPath: string | null,
+      fileName: string,
+      base64Data: string,
+      mode: ImageSaveMode,
+      customFolder: string
+    ) => {
+      return saveImageFromBase64(docPath, fileName, base64Data, mode, customFolder)
+    }
+  )
+
+  ipcMain.handle(
+    'asset:copy-file',
+    async (
+      _event,
+      docPath: string | null,
+      sourcePath: string,
+      mode: ImageSaveMode,
+      customFolder: string
+    ) => {
+      return copyImageToAssets(docPath, sourcePath, mode, customFolder)
+    }
+  )
+
+  // Themes
+  ipcMain.handle('theme:list-custom', async () => {
+    return listCustomThemes()
+  })
+
+  ipcMain.handle('theme:open-folder', async () => {
+    await openThemesFolder()
+  })
+
+  // PDF Export
+  ipcMain.handle('export:pdf', async (event, options: PdfExportOptions) => {
+    const win = getSenderWindow(event)
+    if (!win) return { saved: false }
+    return exportWindowToPdf(win, options)
+  })
+
+  // Preferences
+  ipcMain.handle('prefs:get', async () => {
+    return loadPreferences()
+  })
+
+  ipcMain.handle('prefs:save', async (_event, patch: Partial<AppPreferences>) => {
+    return updatePreferences(patch)
+  })
+}

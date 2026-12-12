@@ -1,0 +1,174 @@
+import React from 'react'
+import { FolderOpen, X } from 'lucide-react'
+import { BUILTIN_THEMES } from '@shared/constants'
+import type { ImageSaveMode } from '@shared/types'
+import { useAppStore } from '../stores/appStore'
+
+export const SettingsModal: React.FC = () => {
+  const open = useAppStore((s) => s.settingsOpen)
+  const setOpen = useAppStore((s) => s.setSettingsOpen)
+  const prefs = useAppStore((s) => s.prefs)
+  const patchPrefs = useAppStore((s) => s.patchPrefs)
+  const customThemes = useAppStore((s) => s.customThemes)
+
+  if (!open) return null
+
+  const allThemes = [...BUILTIN_THEMES, ...customThemes]
+
+  return (
+    <div className="mdsr-modal-backdrop no-print" onClick={() => setOpen(false)}>
+      <div className="mdsr-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="mdsr-modal-header">
+          <h3>偏好设置</h3>
+          <button type="button" className="mdsr-icon-close" onClick={() => setOpen(false)}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="mdsr-modal-body">
+          <section className="mdsr-pref-section">
+            <h4>外观与排版</h4>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">当前主题</div>
+                <div className="mdsr-pref-desc">内置 5 套经典主题，也支持自定义 CSS 文件</div>
+              </div>
+              <div className="mdsr-pref-control-group">
+                <select
+                  value={prefs.theme}
+                  onChange={(e) => void patchPrefs({ theme: e.target.value })}
+                >
+                  {allThemes.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="mdsr-secondary-btn"
+                  onClick={() => void window.mdsr.openThemesFolder()}
+                  title="打开自定义 CSS 主题文件夹"
+                >
+                  <FolderOpen size={13} /> 主题目录
+                </button>
+              </div>
+            </div>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">正文字号 ({prefs.fontSize}px)</div>
+                <div className="mdsr-pref-desc">调整编辑与阅读区域的基础字号</div>
+              </div>
+              <input
+                type="range"
+                min={13}
+                max={22}
+                step={1}
+                value={prefs.fontSize}
+                onChange={(e) => void patchPrefs({ fontSize: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">正文最大宽度 ({prefs.editorMaxWidth}px)</div>
+                <div className="mdsr-pref-desc">舒适的居中阅读排版宽度</div>
+              </div>
+              <input
+                type="range"
+                min={680}
+                max={1200}
+                step={20}
+                value={prefs.editorMaxWidth}
+                onChange={(e) => void patchPrefs({ editorMaxWidth: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">代码块显示行号</div>
+                <div className="mdsr-pref-desc">在所见即所得模式下的代码块左侧显示行号</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={prefs.showLineNumbersInCode}
+                onChange={(e) => void patchPrefs({ showLineNumbersInCode: e.target.checked })}
+              />
+            </div>
+          </section>
+
+          <section className="mdsr-pref-section">
+            <h4>图片存储策略</h4>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">粘贴截图 / 拖入图片保存路径</div>
+                <div className="mdsr-pref-desc">自动落盘并插入相对 Markdown 路径</div>
+              </div>
+              <select
+                value={prefs.imageSaveMode}
+                onChange={(e) =>
+                  void patchPrefs({ imageSaveMode: e.target.value as ImageSaveMode })
+                }
+              >
+                <option value="assets">同级 ./assets/ 目录</option>
+                <option value="filename-assets">同级 ./$&#123;filename&#125;.assets/ 目录</option>
+                <option value="custom">自定义相对路径</option>
+              </select>
+            </div>
+
+            {prefs.imageSaveMode === 'custom' && (
+              <div className="mdsr-pref-row">
+                <div>
+                  <div className="mdsr-pref-label">自定义路径模板</div>
+                  <div className="mdsr-pref-desc">支持 $&#123;filename&#125; 变量，例如 ./images/$&#123;filename&#125;</div>
+                </div>
+                <input
+                  type="text"
+                  className="mdsr-text-input"
+                  value={prefs.imageCustomFolder}
+                  onChange={(e) => void patchPrefs({ imageCustomFolder: e.target.value })}
+                />
+              </div>
+            )}
+          </section>
+
+          <section className="mdsr-pref-section">
+            <h4>自动保存与写作</h4>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">智能防抖自动保存</div>
+                <div className="mdsr-pref-desc">对已关联磁盘路径的文档在停止输入后自动保存</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={prefs.autoSave}
+                onChange={(e) => void patchPrefs({ autoSave: e.target.checked })}
+              />
+            </div>
+
+            {prefs.autoSave && (
+              <div className="mdsr-pref-row">
+                <div>
+                  <div className="mdsr-pref-label">自动保存延迟 ({prefs.autoSaveDelayMs}ms)</div>
+                  <div className="mdsr-pref-desc">停止输入后等待多久自动落盘</div>
+                </div>
+                <select
+                  value={prefs.autoSaveDelayMs}
+                  onChange={(e) => void patchPrefs({ autoSaveDelayMs: Number(e.target.value) })}
+                >
+                  <option value={800}>800ms</option>
+                  <option value={1500}>1500ms（推荐）</option>
+                  <option value={3000}>3000ms</option>
+                </select>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}

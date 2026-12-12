@@ -1,0 +1,63 @@
+import { app } from 'electron'
+import { promises as fs } from 'fs'
+import path from 'path'
+import { DEFAULT_PREFERENCES } from '@shared/constants'
+import type { AppPreferences } from '@shared/types'
+
+let cachedPreferences: AppPreferences | null = null
+
+function getPrefsPath(): string {
+  return path.join(app.getPath('userData'), 'preferences.json')
+}
+
+export async function loadPreferences(): Promise<AppPreferences> {
+  if (cachedPreferences) return cachedPreferences
+  try {
+    const raw = await fs.readFile(getPrefsPath(), 'utf-8')
+    const parsed = JSON.parse(raw) as Partial<AppPreferences>
+    cachedPreferences = {
+      ...DEFAULT_PREFERENCES,
+      ...parsed,
+      recentFiles: Array.isArray(parsed.recentFiles) ? parsed.recentFiles : [],
+      recentFolders: Array.isArray(parsed.recentFolders) ? parsed.recentFolders : []
+    }
+  } catch {
+    cachedPreferences = { ...DEFAULT_PREFERENCES }
+  }
+  return cachedPreferences
+}
+
+export async function updatePreferences(patch: Partial<AppPreferences>): Promise<AppPreferences> {
+  const current = await loadPreferences()
+  const next: AppPreferences = {
+    ...current,
+    ...patch
+  }
+  cachedPreferences = next
+  const prefsPath = getPrefsPath()
+  await fs.mkdir(path.dirname(prefsPath), { recursive: true })
+  await fs.writeFile(prefsPath, JSON.stringify(next, null, 2), 'utf-8')
+  return next
+}
+
+export async function recordRecentFile(filePath: string): Promise<AppPreferences> {
+  const current = await loadPreferences()
+  const normalized = path.normalize(filePath)
+  const filtered = current.recentFiles.filter(
+    (item) => item.toLowerCase() !== normalized.toLowerCase()
+  )
+  return updatePreferences({
+    recentFiles: [normalized, ...filtered].slice(0, 12)
+  })
+}
+
+export async function recordRecentFolder(folderPath: string): Promise<AppPreferences> {
+  const current = await loadPreferences()
+  const normalized = path.normalize(folderPath)
+  const filtered = current.recentFolders.filter(
+    (item) => item.toLowerCase() !== normalized.toLowerCase()
+  )
+  return updatePreferences({
+    recentFolders: [normalized, ...filtered].slice(0, 10)
+  })
+}
