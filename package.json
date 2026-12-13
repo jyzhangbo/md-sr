@@ -1,6 +1,6 @@
 {
   "name": "md-sr",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "MD-SR — Windows 类 Typora 极简 Markdown 写作与展示客户端",
   "main": "./out/main/index.js",
   "author": "MD-SR",
