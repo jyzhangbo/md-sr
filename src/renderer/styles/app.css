@@ -576,6 +576,176 @@ body,
   color: var(--danger);
 }
 
+.mdsr-editor-ctx {
+  min-width: 212px;
+}
+
+.mdsr-editor-ctx button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.mdsr-editor-ctx kbd {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.mdsr-editor-ctx .mdsr-submenu-trigger {
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.mdsr-editor-ctx .mdsr-submenu-trigger:hover {
+  background: var(--bg-hover);
+}
+
+.mdsr-editor-ctx.flip-sub-left .mdsr-submenu {
+  left: auto;
+  right: 100%;
+}
+
+/* ============================================================
+   Slash Command Menu (/ + Pinyin Initials)
+   ============================================================ */
+
+.mdsr-slash-menu {
+  position: fixed;
+  width: 290px;
+  max-height: 310px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: var(--shadow-popup);
+  z-index: 220;
+  overflow: hidden;
+  user-select: none;
+}
+
+.mdsr-slash-menu.flip-up {
+  transform: translateY(-100%);
+}
+
+.mdsr-slash-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 11px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+}
+
+.mdsr-slash-query {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.mdsr-slash-tip {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.mdsr-slash-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 5px;
+}
+
+.mdsr-slash-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.mdsr-slash-item:hover,
+.mdsr-slash-item.active {
+  background: var(--bg-active);
+}
+
+.mdsr-slash-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mdsr-slash-item.active .mdsr-slash-icon {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.mdsr-slash-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mdsr-slash-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mdsr-slash-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.mdsr-slash-initials {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-code);
+  color: var(--accent);
+}
+
+.mdsr-slash-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdsr-slash-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
 /* ============================================================
    Editor Canvas & External Change Banner
    ============================================================ */

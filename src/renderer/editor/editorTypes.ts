@@ -35,6 +35,7 @@ export interface WysiwygHandle {
   scrollToPos: (pos: number) => void
   moveSection: (source: OutlineItem, target: OutlineItem, position: DropPosition) => boolean
   execCommand: (cmd: EditorFormatCommand) => void
+  insertText: (text: string) => void
   searchUpdate: (query: string, caseSensitive: boolean, useRegex: boolean) => { count: number; active: number }
   searchStep: (delta: 1 | -1) => { count: number; active: number }
   replaceCurrent: (replacement: string) => { count: number; active: number }
@@ -44,6 +45,7 @@ export interface WysiwygHandle {
 
 export interface SourceEditorHandle {
   focus: () => void
+  insertText: (text: string) => void
   searchUpdate: (query: string, caseSensitive: boolean, useRegex: boolean) => { count: number; active: number }
   searchStep: (delta: 1 | -1) => { count: number; active: number }
   replaceCurrent: (replacement: string) => { count: number; active: number }

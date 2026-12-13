@@ -27,6 +27,14 @@ import { AlignedTableCell, AlignedTableHeader } from './extensions/TableCellAlig
 import { FocusTypewriterExtension } from './extensions/FocusTypewriterExtension'
 import { SearchHighlightExtension, searchPluginKey } from './extensions/SearchHighlightExtension'
 import type { EditorFormatCommand, WysiwygHandle } from './editorTypes'
+import {
+  detectSlashTrigger,
+  filterSlashCommands,
+  findExactSlashCommand,
+  formatCurrentDate,
+  type SlashCommandItem
+} from './slashCommands'
+import { SlashCommandMenu } from './SlashCommandMenu'
 
 interface WysiwygEditorProps {
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
@@ -56,6 +64,29 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
       open: false,
       url: ''
     })
+    const [slashMenu, setSlashMenu] = useState<{
+      open: boolean
+      query: string
+      from: number
+      to: number
+      items: SlashCommandItem[]
+      selectedIndex: number
+      position: { left: number; top: number; flipUp: boolean }
+    }>({
+      open: false,
+      query: '',
+      from: 0,
+      to: 0,
+      items: [],
+      selectedIndex: 0,
+      position: { left: 0, top: 0, flipUp: false }
+    })
+    const slashMenuRef = useRef(slashMenu)
+    slashMenuRef.current = slashMenu
+    const dismissedSlashFromRef = useRef<number | null>(null)
+    const execSlashRef = useRef<(item: SlashCommandItem, from: number, to: number) => void>(
+      () => {}
+    )
     const isProgrammaticLoad = useRef(false)
     const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -145,7 +176,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
         }),
         Underline,
         Placeholder.configure({
-          placeholder: '开始写作，输入 # 标题、**加粗**、$$ 公式或 ```mermaid 图表...'
+          placeholder: '开始写作，输入 / 呼出快捷命令（如 /dmk 代码块），或输入 # 标题、$$ 公式...'
         }),
         FocusTypewriterExtension.configure({
           isFocusMode: () => useAppStore.getState().prefs.focusMode,
@@ -159,6 +190,58 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
         attributes: {
           class: 'mdsr-prosemirror',
           spellcheck: 'false'
+        },
+        handleKeyDown: (_view, event) => {
+          const menu = slashMenuRef.current
+          if (!menu.open) return false
+
+          if (event.key === 'ArrowDown') {
+            if (menu.items.length === 0) return false
+            event.preventDefault()
+            setSlashMenu((prev) => ({
+              ...prev,
+              selectedIndex: (prev.selectedIndex + 1) % prev.items.length
+            }))
+            return true
+          }
+
+          if (event.key === 'ArrowUp') {
+            if (menu.items.length === 0) return false
+            event.preventDefault()
+            setSlashMenu((prev) => ({
+              ...prev,
+              selectedIndex: (prev.selectedIndex - 1 + prev.items.length) % prev.items.length
+            }))
+            return true
+          }
+
+          if (event.key === 'Enter' || event.key === 'Tab') {
+            const target = menu.items[menu.selectedIndex]
+            if (!target) return false
+            event.preventDefault()
+            execSlashRef.current(target, menu.from, menu.to)
+            return true
+          }
+
+          if (event.key === ' ') {
+            const exact = findExactSlashCommand(menu.query)
+            if (exact) {
+              event.preventDefault()
+              execSlashRef.current(exact, menu.from, menu.to)
+              return true
+            }
+            setSlashMenu((prev) => ({ ...prev, open: false }))
+            return false
+          }
+
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            dismissedSlashFromRef.current = menu.from
+            setSlashMenu((prev) => ({ ...prev, open: false }))
+            return true
+          }
+
+          return false
         },
         handleClick: (_view, _pos, event) => {
           const target = event.target as HTMLElement | null
@@ -207,6 +290,46 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
 
         if (isProgrammaticLoad.current) return
 
+        // Update slash command trigger state
+        const { selection } = ed.state
+        if (selection.empty && !ed.isActive('codeBlock')) {
+          const { $from } = selection
+          const textBefore = $from.parent.textBetween(0, $from.parentOffset, '\0', '\0')
+          const match = detectSlashTrigger(textBefore)
+          if (match) {
+            const from = $from.start() + match.slashOffsetInBlock
+            const to = $from.pos
+            if (dismissedSlashFromRef.current !== from) {
+              dismissedSlashFromRef.current = null
+              const items = filterSlashCommands(match.query)
+              try {
+                const coords = ed.view.coordsAtPos(to)
+                const menuW = 290
+                const menuH = 310
+                const left = Math.min(Math.max(12, coords.left), window.innerWidth - menuW - 12)
+                const flipUp = coords.bottom + menuH > window.innerHeight - 36
+                const top = flipUp ? coords.top - 6 : coords.bottom + 6
+                setSlashMenu({
+                  open: true,
+                  query: match.query,
+                  from,
+                  to,
+                  items,
+                  selectedIndex: 0,
+                  position: { left, top, flipUp }
+                })
+              } catch {
+                setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev))
+              }
+            }
+          } else {
+            dismissedSlashFromRef.current = null
+            setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev))
+          }
+        } else {
+          setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev))
+        }
+
         if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
         syncTimerRef.current = setTimeout(() => {
           const md = docToMarkdown(ed.getJSON())
@@ -226,6 +349,15 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
           }
         }
         setActiveHeadingIndex(activeIdx)
+
+        // Close slash menu if caret moved outside the active slash token
+        const curMenu = slashMenuRef.current
+        if (curMenu.open) {
+          const { selection } = ed.state
+          if (!selection.empty || selection.from < curMenu.from || selection.from > curMenu.to) {
+            setSlashMenu((prev) => ({ ...prev, open: false }))
+          }
+        }
       }
     })
 
@@ -275,6 +407,116 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
       [editor, scrollContainerRef]
     )
 
+    const runFormatCommand = useCallback(
+      (cmd: EditorFormatCommand) => {
+        if (!editor) return
+        const chain = editor.chain().focus()
+        switch (cmd) {
+          case 'heading-1':
+            chain.toggleHeading({ level: 1 }).run()
+            break
+          case 'heading-2':
+            chain.toggleHeading({ level: 2 }).run()
+            break
+          case 'heading-3':
+            chain.toggleHeading({ level: 3 }).run()
+            break
+          case 'heading-4':
+            chain.toggleHeading({ level: 4 }).run()
+            break
+          case 'heading-5':
+            chain.toggleHeading({ level: 5 }).run()
+            break
+          case 'heading-6':
+            chain.toggleHeading({ level: 6 }).run()
+            break
+          case 'paragraph':
+            chain.setParagraph().run()
+            break
+          case 'bold':
+            chain.toggleBold().run()
+            break
+          case 'italic':
+            chain.toggleItalic().run()
+            break
+          case 'underline':
+            chain.toggleUnderline().run()
+            break
+          case 'strike':
+            chain.toggleStrike().run()
+            break
+          case 'code':
+            chain.toggleCode().run()
+            break
+          case 'link': {
+            const prevUrl = String(editor.getAttributes('link').href || 'https://')
+            setLinkPrompt({ open: true, url: prevUrl })
+            break
+          }
+          case 'blockquote':
+            chain.toggleBlockquote().run()
+            break
+          case 'bulletList':
+            chain.toggleBulletList().run()
+            break
+          case 'orderedList':
+            chain.toggleOrderedList().run()
+            break
+          case 'taskList':
+            chain.toggleTaskList().run()
+            break
+          case 'codeBlock':
+            chain.toggleCodeBlock().run()
+            break
+          case 'mathBlock':
+            chain.insertContent({ type: 'mathBlock', attrs: { latex: '' } }).run()
+            break
+          case 'mathInline':
+            chain.insertContent({ type: 'mathInline', attrs: { latex: '' } }).run()
+            break
+          case 'mermaidBlock':
+            chain
+              .insertContent({
+                type: 'mermaidBlock',
+                attrs: { code: 'flowchart LR\n  A[开始] --> B[结束]' }
+              })
+              .run()
+            break
+          case 'table':
+            chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+            break
+          case 'horizontalRule':
+            chain.setHorizontalRule().run()
+            break
+          case 'undo':
+            chain.undo().run()
+            break
+          case 'redo':
+            chain.redo().run()
+            break
+        }
+      },
+      [editor]
+    )
+
+    execSlashRef.current = (item, from, to) => {
+      if (!editor) return
+      setSlashMenu((prev) => ({ ...prev, open: false }))
+      dismissedSlashFromRef.current = null
+
+      const clampedFrom = Math.max(0, Math.min(from, editor.state.doc.content.size))
+      const clampedTo = Math.max(clampedFrom, Math.min(to, editor.state.doc.content.size))
+      editor.chain().focus().deleteRange({ from: clampedFrom, to: clampedTo }).run()
+
+      if (item.kind === 'date') {
+        editor.chain().focus().insertContent(formatCurrentDate(false)).run()
+      } else if (item.kind === 'datetime') {
+        editor.chain().focus().insertContent(formatCurrentDate(true)).run()
+      } else if (item.command) {
+        runFormatCommand(item.command)
+      }
+    }
+
     useImperativeHandle(
       ref,
       () => ({
@@ -300,93 +542,10 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
           onRequestMarkdownSync(md)
           return true
         },
-        execCommand: (cmd: EditorFormatCommand) => {
+        execCommand: runFormatCommand,
+        insertText: (text: string) => {
           if (!editor) return
-          const chain = editor.chain().focus()
-          switch (cmd) {
-            case 'heading-1':
-              chain.toggleHeading({ level: 1 }).run()
-              break
-            case 'heading-2':
-              chain.toggleHeading({ level: 2 }).run()
-              break
-            case 'heading-3':
-              chain.toggleHeading({ level: 3 }).run()
-              break
-            case 'heading-4':
-              chain.toggleHeading({ level: 4 }).run()
-              break
-            case 'heading-5':
-              chain.toggleHeading({ level: 5 }).run()
-              break
-            case 'heading-6':
-              chain.toggleHeading({ level: 6 }).run()
-              break
-            case 'paragraph':
-              chain.setParagraph().run()
-              break
-            case 'bold':
-              chain.toggleBold().run()
-              break
-            case 'italic':
-              chain.toggleItalic().run()
-              break
-            case 'underline':
-              chain.toggleUnderline().run()
-              break
-            case 'strike':
-              chain.toggleStrike().run()
-              break
-            case 'code':
-              chain.toggleCode().run()
-              break
-            case 'link': {
-              const prevUrl = String(editor.getAttributes('link').href || 'https://')
-              setLinkPrompt({ open: true, url: prevUrl })
-              break
-            }
-            case 'blockquote':
-              chain.toggleBlockquote().run()
-              break
-            case 'bulletList':
-              chain.toggleBulletList().run()
-              break
-            case 'orderedList':
-              chain.toggleOrderedList().run()
-              break
-            case 'taskList':
-              chain.toggleTaskList().run()
-              break
-            case 'codeBlock':
-              chain.toggleCodeBlock().run()
-              break
-            case 'mathBlock':
-              chain.insertContent({ type: 'mathBlock', attrs: { latex: '' } }).run()
-              break
-            case 'mathInline':
-              chain.insertContent({ type: 'mathInline', attrs: { latex: '' } }).run()
-              break
-            case 'mermaidBlock':
-              chain
-                .insertContent({
-                  type: 'mermaidBlock',
-                  attrs: { code: 'flowchart LR\n  A[开始] --> B[结束]' }
-                })
-                .run()
-              break
-            case 'table':
-              chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-              break
-            case 'horizontalRule':
-              chain.setHorizontalRule().run()
-              break
-            case 'undo':
-              chain.undo().run()
-              break
-            case 'redo':
-              chain.redo().run()
-              break
-          }
+          editor.chain().focus().insertContent(text).run()
         },
         searchUpdate: (query, caseSensitive, useRegex) => {
           if (!editor) return { count: 0, active: 0 }
@@ -463,7 +622,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
           )
         }
       }),
-      [editor, onRequestMarkdownSync, scrollToDocPos, setOutline]
+      [editor, onRequestMarkdownSync, runFormatCommand, scrollToDocPos, setOutline]
     )
 
     const setColumnAlign = (align: 'left' | 'center' | 'right') => {
@@ -580,6 +739,18 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
         )}
 
         <EditorContent editor={editor} />
+
+        <SlashCommandMenu
+          open={slashMenu.open}
+          query={slashMenu.query}
+          items={slashMenu.items}
+          selectedIndex={slashMenu.selectedIndex}
+          position={slashMenu.position}
+          onHoverIndex={(idx) =>
+            setSlashMenu((prev) => ({ ...prev, selectedIndex: idx }))
+          }
+          onSelect={(item) => execSlashRef.current(item, slashMenu.from, slashMenu.to)}
+        />
       </div>
     )
   }

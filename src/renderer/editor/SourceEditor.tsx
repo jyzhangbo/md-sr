@@ -158,6 +158,16 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
 
     useImperativeHandle(ref, () => ({
       focus: () => viewRef.current?.focus(),
+      insertText: (text: string) => {
+        const view = viewRef.current
+        if (!view) return
+        const { from, to } = view.state.selection.main
+        view.dispatch({
+          changes: { from, to, insert: text },
+          selection: { anchor: from + text.length }
+        })
+        view.focus()
+      },
       searchUpdate: (query, caseSensitive, useRegex) => {
         const view = viewRef.current
         if (!view) return { count: 0, active: 0 }

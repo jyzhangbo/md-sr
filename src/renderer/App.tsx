@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { BUILTIN_THEMES } from '@shared/constants'
 import type { OutlineItem } from '@shared/types'
 import { useAppStore } from './stores/appStore'
@@ -8,6 +8,7 @@ import { StatusBar } from './components/StatusBar'
 import { FindBar } from './components/FindBar'
 import { SettingsModal } from './components/SettingsModal'
 import { PdfExportModal } from './components/PdfExportModal'
+import { EditorContextMenu } from './components/EditorContextMenu'
 import { WysiwygEditor } from './editor/WysiwygEditor'
 import { SourceEditor } from './editor/SourceEditor'
 import type { EditorFormatCommand, SourceEditorHandle, WysiwygHandle } from './editor/editorTypes'
@@ -52,6 +53,7 @@ export const App: React.FC = () => {
   const wysiwygRef = useRef<WysiwygHandle>(null)
   const sourceRef = useRef<SourceEditorHandle>(null)
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [editorCtxMenu, setEditorCtxMenu] = useState<{ x: number; y: number } | null>(null)
 
   const getLatestMarkdown = useCallback((): string => {
     const state = useAppStore.getState()
@@ -449,6 +451,33 @@ export const App: React.FC = () => {
     }
   }, [])
 
+  const handleInsertText = useCallback((text: string) => {
+    if (useAppStore.getState().mode === 'wysiwyg') {
+      wysiwygRef.current?.insertText(text)
+    } else {
+      sourceRef.current?.insertText(text)
+    }
+  }, [])
+
+  const handleCopyMarkdown = useCallback(async () => {
+    try {
+      const md = getLatestMarkdown()
+      await navigator.clipboard.writeText(md)
+      showToast('已复制全文 Markdown 到剪贴板')
+    } catch {
+      showToast('复制失败')
+    }
+  }, [getLatestMarkdown, showToast])
+
+  const handleScrollDocument = useCallback((where: 'top' | 'bottom') => {
+    const el = scrollContainerRef.current
+    if (!el) return
+    el.scrollTo({
+      top: where === 'top' ? 0 : el.scrollHeight,
+      behavior: 'smooth'
+    })
+  }, [])
+
   const handleMoveOutlineSection = useCallback(
     (source: OutlineItem, target: OutlineItem, position: DropPosition) => {
       const moved = wysiwygRef.current?.moveSection(source, target, position)
@@ -567,14 +596,26 @@ export const App: React.FC = () => {
 
       <div className="mdsr-body">
         <Sidebar
+          onNewFile={() => void handleNewFile()}
           onOpenFilePath={(p) => void openDocumentByPath(p)}
           onOpenFolder={() => void handleOpenFolderDialog()}
           onRefreshFolder={() => void refreshWorkspace()}
           onSelectOutline={(pos) => wysiwygRef.current?.scrollToPos(pos)}
           onMoveOutlineSection={handleMoveOutlineSection}
+          onScrollDocument={handleScrollDocument}
         />
 
-        <main className="mdsr-main-pane">
+        <main
+          className="mdsr-main-pane"
+          onContextMenu={(e) => {
+            const target = e.target as HTMLElement | null
+            if (target?.closest('.mdsr-findbar, .mdsr-link-dialog, .mdsr-slash-menu')) {
+              return
+            }
+            e.preventDefault()
+            setEditorCtxMenu({ x: e.clientX, y: e.clientY })
+          }}
+        >
           {externalChanged && filePath && (
             <div className="mdsr-external-banner no-print">
               <span>当前文档在外部发生了修改，是否重新加载磁盘上的最新内容？</span>
@@ -629,6 +670,14 @@ export const App: React.FC = () => {
 
       <SettingsModal />
       <PdfExportModal onConfirmExport={handleExportPdf} />
+      <EditorContextMenu
+        menu={editorCtxMenu}
+        onClose={() => setEditorCtxMenu(null)}
+        onExecFormat={handleExecFormat}
+        onInsertText={handleInsertText}
+        onCopyMarkdown={() => void handleCopyMarkdown()}
+        onToggleSourceMode={handleToggleSourceMode}
+      />
 
       {toast && <div className="mdsr-toast no-print">{toast}</div>}
     </div>

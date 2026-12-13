@@ -16,25 +16,45 @@ import { useAppStore } from '../stores/appStore'
 import type { DropPosition } from '../editor/outlineMove'
 
 interface SidebarProps {
+  onNewFile: () => void
   onOpenFilePath: (filePath: string) => void
   onOpenFolder: () => void
   onRefreshFolder: () => void
   onSelectOutline: (pos: number) => void
   onMoveOutlineSection: (source: OutlineItem, target: OutlineItem, position: DropPosition) => void
+  onScrollDocument: (where: 'top' | 'bottom') => void
 }
 
-interface ContextMenuState {
-  x: number
-  y: number
-  node: FileTreeNode
+type ContextMenuState =
+  | { kind: 'node'; x: number; y: number; node: FileTreeNode }
+  | { kind: 'blank-files'; x: number; y: number }
+  | { kind: 'blank-outline'; x: number; y: number }
+
+function clampMenuPos(x: number, y: number, estW = 200, estH = 260): { x: number; y: number } {
+  return {
+    x: Math.min(Math.max(6, x), Math.max(6, window.innerWidth - estW - 8)),
+    y: Math.min(Math.max(6, y), Math.max(6, window.innerHeight - estH - 8))
+  }
+}
+
+function collectAllDirPaths(nodes: FileTreeNode[], acc: string[] = []): string[] {
+  for (const n of nodes) {
+    if (n.isDirectory) {
+      acc.push(n.path)
+      if (n.children) collectAllDirPaths(n.children, acc)
+    }
+  }
+  return acc
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  onNewFile,
   onOpenFilePath,
   onOpenFolder,
   onRefreshFolder,
   onSelectOutline,
-  onMoveOutlineSection
+  onMoveOutlineSection,
+  onScrollDocument
 }) => {
   const prefs = useAppStore((s) => s.prefs)
   const patchPrefs = useAppStore((s) => s.patchPrefs)
@@ -66,8 +86,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   useEffect(() => {
     const closeCtx = () => setCtxMenu(null)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCtxMenu(null)
+    }
     window.addEventListener('click', closeCtx)
-    return () => window.removeEventListener('click', closeCtx)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('click', closeCtx)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [])
 
   const startResize = (e: React.MouseEvent) => {
@@ -149,7 +176,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }}
             onContextMenu={(e) => {
               e.preventDefault()
-              setCtxMenu({ x: e.clientX, y: e.clientY, node })
+              e.stopPropagation()
+              const pos = clampMenuPos(e.clientX, e.clientY)
+              setCtxMenu({ kind: 'node', x: pos.x, y: pos.y, node })
             }}
           >
             {node.isDirectory ? (
@@ -208,7 +237,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {prefs.sidebarTab === 'files' ? (
-        <div className="mdsr-sidebar-body">
+        <div
+          className="mdsr-sidebar-body"
+          onContextMenu={(e) => {
+            e.preventDefault()
+            const pos = clampMenuPos(e.clientX, e.clientY, 210, 290)
+            setCtxMenu({ kind: 'blank-files', x: pos.x, y: pos.y })
+          }}
+        >
           {workspaceFolder ? (
             <>
               <div className="mdsr-workspace-header">
@@ -285,7 +321,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
       ) : (
-        <div className="mdsr-sidebar-body">
+        <div
+          className="mdsr-sidebar-body"
+          onContextMenu={(e) => {
+            e.preventDefault()
+            const pos = clampMenuPos(e.clientX, e.clientY, 190, 210)
+            setCtxMenu({ kind: 'blank-outline', x: pos.x, y: pos.y })
+          }}
+        >
           <div className="mdsr-outline-hint">
             <ListTree size={13} />
             <span>{mode === 'wysiwyg' ? '拖动标题可重排整节内容' : '切回所见即所得可拖拽重排'}</span>
@@ -363,68 +406,251 @@ export const Sidebar: React.FC<SidebarProps> = ({
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
-          {!ctxMenu.node.isDirectory && (
-            <button
-              type="button"
-              onClick={() => {
-                void window.mdsr.openNewWindow(ctxMenu.node.path)
-                setCtxMenu(null)
-              }}
-            >
-              在新窗口中打开
-            </button>
+          {ctxMenu.kind === 'node' && (
+            <>
+              {!ctxMenu.node.isDirectory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void window.mdsr.openNewWindow(ctxMenu.node.path)
+                    setCtxMenu(null)
+                  }}
+                >
+                  在新窗口中打开
+                </button>
+              )}
+              {ctxMenu.node.isDirectory && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInlinePrompt({
+                        kind: 'new-file',
+                        parentOrTarget: ctxMenu.node.path,
+                        value: '新建文档.md'
+                      })
+                      setCtxMenu(null)
+                    }}
+                  >
+                    在此新建文档
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInlinePrompt({
+                        kind: 'new-folder',
+                        parentOrTarget: ctxMenu.node.path,
+                        value: '新文件夹'
+                      })
+                      setCtxMenu(null)
+                    }}
+                  >
+                    在此新建文件夹
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setInlinePrompt({
+                    kind: 'rename',
+                    parentOrTarget: ctxMenu.node.path,
+                    value: ctxMenu.node.name
+                  })
+                  setCtxMenu(null)
+                }}
+              >
+                重命名
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void window.mdsr.showInExplorer(ctxMenu.node.path)
+                  setCtxMenu(null)
+                }}
+              >
+                在文件资源管理器中显示
+              </button>
+              <div className="mdsr-dropdown-sep" />
+              <button
+                type="button"
+                className="danger"
+                onClick={async () => {
+                  const target = ctxMenu.node.path
+                  setCtxMenu(null)
+                  await window.mdsr.deletePath(target)
+                  onRefreshFolder()
+                  showToast('已移至回收站')
+                }}
+              >
+                移至回收站
+              </button>
+            </>
           )}
-          {ctxMenu.node.isDirectory && (
-            <button
-              type="button"
-              onClick={() => {
-                setInlinePrompt({
-                  kind: 'new-file',
-                  parentOrTarget: ctxMenu.node.path,
-                  value: '新建文档.md'
-                })
-                setCtxMenu(null)
-              }}
-            >
-              在此新建文档
-            </button>
+
+          {ctxMenu.kind === 'blank-files' && (
+            <>
+              {workspaceFolder ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInlinePrompt({
+                        kind: 'new-file',
+                        parentOrTarget: workspaceFolder,
+                        value: '新建文档.md'
+                      })
+                      setCtxMenu(null)
+                    }}
+                  >
+                    新建 Markdown 文件
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInlinePrompt({
+                        kind: 'new-folder',
+                        parentOrTarget: workspaceFolder,
+                        value: '新文件夹'
+                      })
+                      setCtxMenu(null)
+                    }}
+                  >
+                    新建文件夹
+                  </button>
+                  <div className="mdsr-dropdown-sep" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandedDirs(new Set(collectAllDirPaths(fileTree)))
+                      setCtxMenu(null)
+                    }}
+                  >
+                    展开全部文件夹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandedDirs(new Set())
+                      setCtxMenu(null)
+                    }}
+                  >
+                    折叠全部文件夹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRefreshFolder()
+                      setCtxMenu(null)
+                    }}
+                  >
+                    刷新目录
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void window.mdsr.showInExplorer(workspaceFolder)
+                      setCtxMenu(null)
+                    }}
+                  >
+                    在资源管理器中打开工作区
+                  </button>
+                  <div className="mdsr-dropdown-sep" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenFolder()
+                      setCtxMenu(null)
+                    }}
+                  >
+                    切换工作区文件夹...
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenFolder()
+                      setCtxMenu(null)
+                    }}
+                  >
+                    打开工作区文件夹...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNewFile()
+                      setCtxMenu(null)
+                    }}
+                  >
+                    新建空白文档
+                  </button>
+                </>
+              )}
+              <div className="mdsr-dropdown-sep" />
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarTab('outline')
+                  setCtxMenu(null)
+                }}
+              >
+                切换到大纲视图
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void patchPrefs({ sidebarVisible: false })
+                  setCtxMenu(null)
+                }}
+              >
+                隐藏侧边栏
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setInlinePrompt({
-                kind: 'rename',
-                parentOrTarget: ctxMenu.node.path,
-                value: ctxMenu.node.name
-              })
-              setCtxMenu(null)
-            }}
-          >
-            重命名
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void window.mdsr.showInExplorer(ctxMenu.node.path)
-              setCtxMenu(null)
-            }}
-          >
-            在文件资源管理器中显示
-          </button>
-          <div className="mdsr-dropdown-sep" />
-          <button
-            type="button"
-            className="danger"
-            onClick={async () => {
-              const target = ctxMenu.node.path
-              setCtxMenu(null)
-              await window.mdsr.deletePath(target)
-              onRefreshFolder()
-              showToast('已移至回收站')
-            }}
-          >
-            移至回收站
-          </button>
+
+          {ctxMenu.kind === 'blank-outline' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onScrollDocument('top')
+                  setCtxMenu(null)
+                }}
+              >
+                跳转到文档顶部
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onScrollDocument('bottom')
+                  setCtxMenu(null)
+                }}
+              >
+                跳转到文档底部
+              </button>
+              <div className="mdsr-dropdown-sep" />
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarTab('files')
+                  setCtxMenu(null)
+                }}
+              >
+                切换到文件树视图
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void patchPrefs({ sidebarVisible: false })
+                  setCtxMenu(null)
+                }}
+              >
+                隐藏侧边栏
+              </button>
+            </>
+          )}
         </div>
       )}
 
