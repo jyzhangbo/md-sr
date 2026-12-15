@@ -23,7 +23,11 @@ import { EnhancedCodeBlock } from './extensions/CodeBlockExtension'
 import { MathBlock, MathInline } from './extensions/MathExtensions'
 import { MermaidBlock } from './extensions/MermaidExtension'
 import { LocalAwareImage } from './extensions/ImageExtension'
-import { AlignedTableCell, AlignedTableHeader } from './extensions/TableCellAlign'
+import {
+  AlignedTableCell,
+  AlignedTableHeader,
+  lockTableColumnWidthsBeforeResize
+} from './extensions/TableCellAlign'
 import { FocusTypewriterExtension } from './extensions/FocusTypewriterExtension'
 import { SearchHighlightExtension, searchPluginKey } from './extensions/SearchHighlightExtension'
 import type { EditorFormatCommand, WysiwygHandle } from './editorTypes'
@@ -160,6 +164,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
         }),
         Table.configure({
           resizable: true,
+          cellMinWidth: 60,
           HTMLAttributes: { class: 'mdsr-table' }
         }),
         TableRow,
@@ -386,25 +391,34 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
       }
     }, [])
 
-    // 防止 ProseMirror 拦截表格外层 .tableWrapper 横向滚动条的鼠标拖动
+    // 处理表格原生交互：
+    // 1. 防止 ProseMirror 拦截 .tableWrapper 横向滚动条的鼠标拖动
+    // 2. 开始拖拽列宽前固化各列当前宽度，使表格总宽可自由超过页面宽度
     useEffect(() => {
       const host = hostRef.current
       if (!host) return
-      const handleTableScrollbarMouseDown = (event: MouseEvent) => {
+      const handleTableMouseDownCapture = (event: MouseEvent) => {
         const target = event.target as HTMLElement | null
-        if (!target || !target.classList.contains('tableWrapper')) return
-        if (target.scrollWidth <= target.clientWidth) return
-        const rect = target.getBoundingClientRect()
-        // clientHeight 不包含横向滚动条高度，落在此区域即点击在滚动条上
-        if (event.clientY >= rect.top + target.clientHeight) {
-          event.stopPropagation()
+        if (!target) return
+
+        if (target.classList.contains('tableWrapper') && target.scrollWidth > target.clientWidth) {
+          const rect = target.getBoundingClientRect()
+          // clientHeight 不包含横向滚动条高度，落在此区域即点击在滚动条上
+          if (event.clientY >= rect.top + target.clientHeight) {
+            event.stopPropagation()
+            return
+          }
+        }
+
+        if (editor && event.button === 0) {
+          lockTableColumnWidthsBeforeResize(editor, target, 60)
         }
       }
-      host.addEventListener('mousedown', handleTableScrollbarMouseDown, true)
+      host.addEventListener('mousedown', handleTableMouseDownCapture, true)
       return () => {
-        host.removeEventListener('mousedown', handleTableScrollbarMouseDown, true)
+        host.removeEventListener('mousedown', handleTableMouseDownCapture, true)
       }
-    }, [])
+    }, [editor])
 
     const scrollToDocPos = useCallback(
       (pos: number) => {
