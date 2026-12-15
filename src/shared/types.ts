@@ -25,6 +25,8 @@ export interface AppPreferences {
   sidebarWidth: number
   recentFiles: string[]
   recentFolders: string[]
+  lastWorkspaceFolder: string | null
+  lastOpenFile: string | null
 }
 
 export interface ThemeInfo {
@@ -124,6 +126,9 @@ export interface MdsrApi {
   // Preferences
   getPreferences: () => Promise<AppPreferences>
   savePreferences: (patch: Partial<AppPreferences>) => Promise<AppPreferences>
+
+  // App lifecycle
+  uninstallApp: () => Promise<{ ok: boolean; reason?: string }>
 }
 
 declare global {

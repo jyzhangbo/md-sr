@@ -38,5 +38,8 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
+  menuCategory: true
   shortcutName: MD-SR
+  uninstallDisplayName: ${productName}
   deleteAppDataOnUninstall: false
+  include: build/installer.nsh

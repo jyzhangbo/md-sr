@@ -1,5 +1,5 @@
 import React from 'react'
-import { FolderOpen, X } from 'lucide-react'
+import { FolderOpen, Trash2, X } from 'lucide-react'
 import { BUILTIN_THEMES } from '@shared/constants'
 import type { ImageSaveMode } from '@shared/types'
 import { useAppStore } from '../stores/appStore'
@@ -10,10 +10,18 @@ export const SettingsModal: React.FC = () => {
   const prefs = useAppStore((s) => s.prefs)
   const patchPrefs = useAppStore((s) => s.patchPrefs)
   const customThemes = useAppStore((s) => s.customThemes)
+  const showToast = useAppStore((s) => s.showToast)
 
   if (!open) return null
 
   const allThemes = [...BUILTIN_THEMES, ...customThemes]
+
+  const handleUninstall = async () => {
+    const res = await window.mdsr.uninstallApp()
+    if (!res.ok && res.reason) {
+      showToast(res.reason)
+    }
+  }
 
   return (
     <div className="mdsr-modal-backdrop no-print" onClick={() => setOpen(false)}>
@@ -166,6 +174,24 @@ export const SettingsModal: React.FC = () => {
                 </select>
               </div>
             )}
+          </section>
+
+          <section className="mdsr-pref-section">
+            <h4>应用管理</h4>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">卸载 MD-SR</div>
+                <div className="mdsr-pref-desc">关闭当前应用并启动 Windows 卸载向导</div>
+              </div>
+              <button
+                type="button"
+                className="mdsr-danger-btn"
+                onClick={() => void handleUninstall()}
+              >
+                <Trash2 size={13} /> 卸载应用
+              </button>
+            </div>
           </section>
         </div>
       </div>

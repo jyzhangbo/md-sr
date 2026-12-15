@@ -92,7 +92,9 @@ const api: MdsrApi = {
   exportPdf: (options: PdfExportOptions) => ipcRenderer.invoke('export:pdf', options),
 
   getPreferences: () => ipcRenderer.invoke('prefs:get'),
-  savePreferences: (patch: Partial<AppPreferences>) => ipcRenderer.invoke('prefs:save', patch)
+  savePreferences: (patch: Partial<AppPreferences>) => ipcRenderer.invoke('prefs:save', patch),
+
+  uninstallApp: () => ipcRenderer.invoke('app:uninstall')
 }
 
 contextBridge.exposeInMainWorld('mdsr', api)

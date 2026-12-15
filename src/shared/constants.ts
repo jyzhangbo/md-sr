@@ -15,7 +15,9 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   sidebarTab: 'outline',
   sidebarWidth: 260,
   recentFiles: [],
-  recentFolders: []
+  recentFolders: [],
+  lastWorkspaceFolder: null,
+  lastOpenFile: null
 }
 
 export const BUILTIN_THEMES: ThemeInfo[] = [

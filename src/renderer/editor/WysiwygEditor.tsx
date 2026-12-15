@@ -89,6 +89,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
     )
     const isProgrammaticLoad = useRef(false)
     const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const hostRef = useRef<HTMLDivElement>(null)
 
     const handleSaveAndInsertImageFiles = useCallback(
       async (files: File[], editorInstance: ReturnType<typeof useEditor>) => {
@@ -385,6 +386,26 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
       }
     }, [])
 
+    // 防止 ProseMirror 拦截表格外层 .tableWrapper 横向滚动条的鼠标拖动
+    useEffect(() => {
+      const host = hostRef.current
+      if (!host) return
+      const handleTableScrollbarMouseDown = (event: MouseEvent) => {
+        const target = event.target as HTMLElement | null
+        if (!target || !target.classList.contains('tableWrapper')) return
+        if (target.scrollWidth <= target.clientWidth) return
+        const rect = target.getBoundingClientRect()
+        // clientHeight 不包含横向滚动条高度，落在此区域即点击在滚动条上
+        if (event.clientY >= rect.top + target.clientHeight) {
+          event.stopPropagation()
+        }
+      }
+      host.addEventListener('mousedown', handleTableScrollbarMouseDown, true)
+      return () => {
+        host.removeEventListener('mousedown', handleTableScrollbarMouseDown, true)
+      }
+    }, [])
+
     const scrollToDocPos = useCallback(
       (pos: number) => {
         if (!editor) return
@@ -643,6 +664,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
 
     return (
       <div
+        ref={hostRef}
         className={`mdsr-wysiwyg-host ${focusMode ? 'is-focus-mode' : ''} ${
           typewriterMode ? 'is-typewriter-mode' : ''
         }`}

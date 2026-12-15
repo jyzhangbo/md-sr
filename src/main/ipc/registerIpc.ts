@@ -1,4 +1,6 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { spawn } from 'child_process'
+import { existsSync, readdirSync } from 'fs'
 import path from 'path'
 import type { AppPreferences, ImageSaveMode, PdfExportOptions } from '@shared/types'
 import {
@@ -259,5 +261,73 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
 
   ipcMain.handle('prefs:save', async (_event, patch: Partial<AppPreferences>) => {
     return updatePreferences(patch)
+  })
+
+  // App uninstall (Windows NSIS)
+  ipcMain.handle('app:uninstall', async (event) => {
+    if (process.platform !== 'win32' || !app.isPackaged) {
+      return {
+        ok: false,
+        reason: '当前为开发模式或非 Windows 安装版，请通过系统应用管理卸载'
+      }
+    }
+
+    const installDir = path.dirname(process.execPath)
+    let uninstallerPath: string | null = null
+
+    const preferred = path.join(installDir, 'Uninstall MD-SR.exe')
+    if (existsSync(preferred)) {
+      uninstallerPath = preferred
+    } else {
+      try {
+        const match = readdirSync(installDir).find((name) =>
+          /^(uninstall|uninst).*\.exe$/i.test(name)
+        )
+        if (match) {
+          uninstallerPath = path.join(installDir, match)
+        }
+      } catch {
+        // ignore read dir error
+      }
+    }
+
+    if (!uninstallerPath) {
+      return {
+        ok: false,
+        reason: '未在安装目录找到卸载程序，请通过 Windows 设置 → 应用 进行卸载'
+      }
+    }
+
+    const win = getSenderWindow(event) ?? BrowserWindow.getFocusedWindow()
+    const confirmOpts: Electron.MessageBoxOptions = {
+      type: 'warning',
+      title: '卸载 MD-SR',
+      message: '确定要卸载 MD-SR 吗？',
+      detail: '确认后将关闭当前应用并启动 Windows 卸载向导（请先保存未保存的文档）。',
+      buttons: ['取消', '继续卸载'],
+      defaultId: 0,
+      cancelId: 0
+    }
+    const res = win
+      ? await dialog.showMessageBox(win, confirmOpts)
+      : await dialog.showMessageBox(confirmOpts)
+
+    if (res.response !== 1) {
+      return { ok: false }
+    }
+
+    const child = spawn(uninstallerPath, [], {
+      detached: true,
+      stdio: 'ignore'
+    })
+    child.unref()
+
+    // 放行所有窗口关闭拦截，确保主进程及时退出以释放文件占用
+    for (const w of BrowserWindow.getAllWindows()) {
+      hooks.allowWindowClose(w.id)
+    }
+    app.quit()
+
+    return { ok: true }
   })
 }

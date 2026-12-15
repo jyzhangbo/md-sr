@@ -947,37 +947,85 @@ body,
 }
 
 /* Tables */
-.mdsr-prosemirror table.mdsr-table {
+.mdsr-prosemirror .tableWrapper {
+  position: relative;
+  margin: 1.2em 0;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.mdsr-prosemirror .tableWrapper::-webkit-scrollbar {
+  height: 10px;
+}
+
+.mdsr-prosemirror .tableWrapper::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 5px;
+}
+
+.mdsr-prosemirror .tableWrapper::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.55);
+}
+
+.mdsr-prosemirror table {
   border-collapse: collapse;
   width: 100%;
   margin: 1.2em 0;
-  overflow: hidden;
-  border-radius: 6px;
+  table-layout: fixed;
 }
 
-.mdsr-prosemirror table.mdsr-table th,
-.mdsr-prosemirror table.mdsr-table td {
+.mdsr-prosemirror .tableWrapper table {
+  margin: 0;
+}
+
+.mdsr-prosemirror table th,
+.mdsr-prosemirror table td {
+  position: relative;
   border: 1px solid var(--border-color);
   padding: 8px 12px;
   vertical-align: top;
   min-width: 60px;
+  word-break: break-word;
 }
 
-.mdsr-prosemirror table.mdsr-table th {
+.mdsr-prosemirror table th {
   background: var(--bg-table-header);
   font-weight: 600;
   color: var(--text-heading);
 }
 
-.mdsr-prosemirror table.mdsr-table tr:nth-child(even) td {
+.mdsr-prosemirror table tr:nth-child(even) td {
   background: var(--bg-table-stripe);
 }
 
-.mdsr-prosemirror table.mdsr-table .selectedCell::after {
+.mdsr-prosemirror table .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
   background: var(--bg-active);
+  pointer-events: none;
+  z-index: 2;
 }
 
-.mdsr-prosemirror table.mdsr-table p {
+.mdsr-prosemirror table .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 4px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* 表格列宽拖拽时显示左右双向箭头光标 */
+.mdsr-prosemirror.resize-cursor,
+.mdsr-prosemirror.resize-cursor * {
+  cursor: ew-resize !important;
+}
+
+.mdsr-prosemirror table p {
   margin: 0;
 }
 
@@ -1701,6 +1749,24 @@ body,
   background: var(--bg-hover);
 }
 
+.mdsr-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--danger);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.mdsr-danger-btn:hover {
+  background: var(--danger);
+  color: #ffffff;
+}
+
 .mdsr-toast {
   position: fixed;
   bottom: 42px;
@@ -1753,7 +1819,8 @@ body,
   .mdsr-codeblock-wrapper,
   .mdsr-math-block,
   .mdsr-mermaid-block,
-  table.mdsr-table {
+  .mdsr-prosemirror .tableWrapper,
+  .mdsr-prosemirror table {
     break-inside: avoid;
     page-break-inside: avoid;
   }

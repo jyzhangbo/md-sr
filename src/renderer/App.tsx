@@ -77,14 +77,16 @@ export const App: React.FC = () => {
       try {
         const tree = await window.mdsr.readDirectory(folderPath)
         setWorkspace(folderPath, tree)
-        void patchPrefs({ sidebarVisible: true, sidebarTab: 'files' })
-        const updated = await window.mdsr.getPreferences()
-        setPrefs(updated)
+        await patchPrefs({
+          sidebarVisible: true,
+          sidebarTab: 'files',
+          lastWorkspaceFolder: folderPath
+        })
       } catch (err) {
         showToast(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`)
       }
     },
-    [patchPrefs, setPrefs, setWorkspace, showToast]
+    [patchPrefs, setWorkspace, showToast]
   )
 
   const refreshWorkspace = useCallback(async () => {
@@ -121,13 +123,12 @@ export const App: React.FC = () => {
       if (!saved) return false
       markSaved(saved.filePath, saved.name)
       void window.mdsr.watchFile(saved.filePath)
-      const updated = await window.mdsr.getPreferences()
-      setPrefs(updated)
+      await patchPrefs({ lastOpenFile: saved.filePath })
       void refreshWorkspace()
       showToast(`已保存：${saved.name}`)
       return true
     },
-    [getLatestMarkdown, markSaved, refreshWorkspace, setPrefs, showToast]
+    [getLatestMarkdown, markSaved, patchPrefs, refreshWorkspace, showToast]
   )
 
   const confirmBeforeDiscard = useCallback(async (): Promise<boolean> => {
@@ -160,13 +161,12 @@ export const App: React.FC = () => {
           isUntitled: false
         })
         void window.mdsr.watchFile(doc.filePath)
-        const updated = await window.mdsr.getPreferences()
-        setPrefs(updated)
+        await patchPrefs({ lastOpenFile: doc.filePath })
       } catch (err) {
         showToast(`打开文件失败：${err instanceof Error ? err.message : String(err)}`)
       }
     },
-    [confirmBeforeDiscard, loadDocument, setPrefs, showToast]
+    [confirmBeforeDiscard, loadDocument, patchPrefs, showToast]
   )
 
   const handleNewFile = useCallback(async () => {
@@ -179,7 +179,8 @@ export const App: React.FC = () => {
       content: '',
       isUntitled: true
     })
-  }, [confirmBeforeDiscard, loadDocument])
+    void patchPrefs({ lastOpenFile: null })
+  }, [confirmBeforeDiscard, loadDocument, patchPrefs])
 
   const handleOpenFileDialog = useCallback(async () => {
     const ok = await confirmBeforeDiscard()
@@ -193,9 +194,8 @@ export const App: React.FC = () => {
       isUntitled: false
     })
     void window.mdsr.watchFile(doc.filePath)
-    const updated = await window.mdsr.getPreferences()
-    setPrefs(updated)
-  }, [confirmBeforeDiscard, loadDocument, setPrefs])
+    await patchPrefs({ lastOpenFile: doc.filePath })
+  }, [confirmBeforeDiscard, loadDocument, patchPrefs])
 
   const handleOpenFolderDialog = useCallback(async () => {
     const folder = await window.mdsr.openFolderDialog()
@@ -230,8 +230,40 @@ export const App: React.FC = () => {
       setIsMaximized(maxState)
       await refreshCustomThemes()
 
+      // 恢复上次打开的左侧工作区目录
+      const folderToRestore = loadedPrefs.lastWorkspaceFolder || loadedPrefs.recentFolders[0] || null
+      if (folderToRestore) {
+        try {
+          const tree = await window.mdsr.readDirectory(folderToRestore)
+          if (mounted) {
+            setWorkspace(folderToRestore, tree)
+          }
+        } catch {
+          // 目录可能已被移除，静默清理记忆
+          if (loadedPrefs.lastWorkspaceFolder) {
+            void patchPrefs({ lastWorkspaceFolder: null })
+          }
+        }
+      }
+
       if (launchFile) {
         await openDocumentByPath(launchFile, true)
+      } else if (loadedPrefs.lastOpenFile) {
+        try {
+          const doc = await window.mdsr.readFile(loadedPrefs.lastOpenFile)
+          if (mounted) {
+            loadDocument({
+              filePath: doc.filePath,
+              name: doc.name,
+              content: doc.content,
+              isUntitled: false
+            })
+            void window.mdsr.watchFile(doc.filePath)
+          }
+        } catch {
+          // 文件可能已被移除，静默回退到默认页面
+          void patchPrefs({ lastOpenFile: null })
+        }
       }
     }
     void init()
@@ -257,11 +289,14 @@ export const App: React.FC = () => {
     }
   }, [
     confirmBeforeDiscard,
+    loadDocument,
     openDocumentByPath,
+    patchPrefs,
     refreshCustomThemes,
     setExternalChanged,
     setIsMaximized,
-    setPrefs
+    setPrefs,
+    setWorkspace
   ])
 
   // Sync window title
