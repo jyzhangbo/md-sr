@@ -19,7 +19,8 @@ export async function loadPreferences(): Promise<AppPreferences> {
       ...DEFAULT_PREFERENCES,
       ...parsed,
       recentFiles: Array.isArray(parsed.recentFiles) ? parsed.recentFiles : [],
-      recentFolders: Array.isArray(parsed.recentFolders) ? parsed.recentFolders : []
+      recentFolders: Array.isArray(parsed.recentFolders) ? parsed.recentFolders : [],
+      workspaceFolders: Array.isArray(parsed.workspaceFolders) ? parsed.workspaceFolders : []
     }
   } catch {
     cachedPreferences = { ...DEFAULT_PREFERENCES }

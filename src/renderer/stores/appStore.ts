@@ -6,7 +6,8 @@ import type {
   FileTreeNode,
   OutlineItem,
   SidebarTab,
-  ThemeInfo
+  ThemeInfo,
+  WorkspaceRoot
 } from '@shared/types'
 import { computeDocumentStats, type DocumentStats } from '../utils/wordCount'
 
@@ -29,9 +30,8 @@ interface AppState {
   findOpen: boolean
   findReplaceVisible: boolean
 
-  // Workspace
-  workspaceFolder: string | null
-  fileTree: FileTreeNode[]
+  // Workspace (multi-root)
+  workspaces: WorkspaceRoot[]
 
   // UI & Preferences
   prefs: AppPreferences
@@ -69,8 +69,9 @@ interface AppState {
   updateMarkdownFromEditor: (markdown: string) => void
   markSaved: (filePath: string, fileName: string) => void
   setExternalChanged: (changed: boolean) => void
-  setWorkspace: (folder: string | null, tree: FileTreeNode[]) => void
-  setFileTree: (tree: FileTreeNode[]) => void
+  setWorkspaces: (workspaces: WorkspaceRoot[]) => void
+  upsertWorkspace: (folder: string, tree: FileTreeNode[]) => void
+  removeWorkspace: (folder: string) => void
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -92,8 +93,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   findOpen: false,
   findReplaceVisible: false,
 
-  workspaceFolder: null,
-  fileTree: [],
+  workspaces: [],
 
   prefs: { ...DEFAULT_PREFERENCES },
   customThemes: [],
@@ -184,6 +184,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   setExternalChanged: (externalChanged) => set({ externalChanged }),
-  setWorkspace: (workspaceFolder, fileTree) => set({ workspaceFolder, fileTree }),
-  setFileTree: (fileTree) => set({ fileTree })
+  setWorkspaces: (workspaces) => set({ workspaces }),
+  upsertWorkspace: (folder, tree) =>
+    set((s) => {
+      const key = folder.replace(/[\\/]+$/, '').toLowerCase()
+      const idx = s.workspaces.findIndex(
+        (w) => w.path.replace(/[\\/]+$/, '').toLowerCase() === key
+      )
+      if (idx === -1) {
+        return { workspaces: [...s.workspaces, { path: folder, tree }] }
+      }
+      const next = s.workspaces.slice()
+      next[idx] = { path: s.workspaces[idx].path, tree }
+      return { workspaces: next }
+    }),
+  removeWorkspace: (folder) =>
+    set((s) => {
+      const key = folder.replace(/[\\/]+$/, '').toLowerCase()
+      return {
+        workspaces: s.workspaces.filter(
+          (w) => w.path.replace(/[\\/]+$/, '').toLowerCase() !== key
+        )
+      }
+    })
 }))

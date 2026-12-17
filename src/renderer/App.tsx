@@ -20,6 +20,24 @@ function isMarkdownPath(p: string): boolean {
   return /\.(md|markdown|mdown|mkd|mkdn|txt)$/i.test(p)
 }
 
+function normalizePathForCompare(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function getParentDir(filePath: string): string | null {
+  const trimmed = filePath.replace(/[\\/]+$/, '')
+  const lastSep = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'))
+  if (lastSep <= 0) return null
+  const parent = trimmed.slice(0, lastSep)
+  return /^[a-zA-Z]:$/.test(parent) ? `${parent}\\` : parent
+}
+
+function isPathInsideDir(filePath: string, dirPath: string): boolean {
+  const f = normalizePathForCompare(filePath)
+  const d = normalizePathForCompare(dirPath)
+  return f === d || f.startsWith(`${d}/`)
+}
+
 export const App: React.FC = () => {
   const filePath = useAppStore((s) => s.filePath)
   const fileName = useAppStore((s) => s.fileName)
@@ -46,8 +64,9 @@ export const App: React.FC = () => {
   const updateMarkdownFromEditor = useAppStore((s) => s.updateMarkdownFromEditor)
   const markSaved = useAppStore((s) => s.markSaved)
   const setExternalChanged = useAppStore((s) => s.setExternalChanged)
-  const setWorkspace = useAppStore((s) => s.setWorkspace)
-  const setFileTree = useAppStore((s) => s.setFileTree)
+  const setWorkspaces = useAppStore((s) => s.setWorkspaces)
+  const upsertWorkspace = useAppStore((s) => s.upsertWorkspace)
+  const removeWorkspace = useAppStore((s) => s.removeWorkspace)
 
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const wysiwygRef = useRef<WysiwygHandle>(null)
@@ -73,32 +92,72 @@ export const App: React.FC = () => {
   }, [setCustomThemes])
 
   const loadWorkspaceFolder = useCallback(
-    async (folderPath: string) => {
+    async (folderPath: string, options?: { switchToFilesTab?: boolean; silent?: boolean }) => {
+      const switchToFilesTab = options?.switchToFilesTab ?? true
       try {
         const tree = await window.mdsr.readDirectory(folderPath)
-        setWorkspace(folderPath, tree)
+        upsertWorkspace(folderPath, tree)
+        const nextFolders = useAppStore.getState().workspaces.map((w) => w.path)
         await patchPrefs({
-          sidebarVisible: true,
-          sidebarTab: 'files',
+          ...(switchToFilesTab ? { sidebarVisible: true, sidebarTab: 'files' } : {}),
+          workspaceFolders: nextFolders,
           lastWorkspaceFolder: folderPath
         })
       } catch (err) {
-        showToast(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`)
+        if (!options?.silent) {
+          showToast(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`)
+        }
       }
     },
-    [patchPrefs, setWorkspace, showToast]
+    [patchPrefs, showToast, upsertWorkspace]
   )
 
-  const refreshWorkspace = useCallback(async () => {
-    const folder = useAppStore.getState().workspaceFolder
-    if (!folder) return
-    try {
-      const tree = await window.mdsr.readDirectory(folder)
-      setFileTree(tree)
-    } catch {
-      // ignore
-    }
-  }, [setFileTree])
+  const ensureFileDirInWorkspaces = useCallback(
+    async (targetFilePath: string) => {
+      const currentWorkspaces = useAppStore.getState().workspaces
+      const alreadyCovered = currentWorkspaces.some((w) => isPathInsideDir(targetFilePath, w.path))
+      if (alreadyCovered) return
+      const parentDir = getParentDir(targetFilePath)
+      if (!parentDir) return
+      await loadWorkspaceFolder(parentDir, { switchToFilesTab: false, silent: true })
+    },
+    [loadWorkspaceFolder]
+  )
+
+  const removeWorkspaceFolder = useCallback(
+    async (folderPath: string) => {
+      removeWorkspace(folderPath)
+      const nextFolders = useAppStore.getState().workspaces.map((w) => w.path)
+      await patchPrefs({
+        workspaceFolders: nextFolders,
+        lastWorkspaceFolder: nextFolders[nextFolders.length - 1] ?? null
+      })
+    },
+    [patchPrefs, removeWorkspace]
+  )
+
+  const refreshWorkspace = useCallback(
+    async (targetFolder?: string) => {
+      const list = useAppStore.getState().workspaces
+      if (list.length === 0) return
+      const targets = targetFolder
+        ? list.filter(
+            (w) => normalizePathForCompare(w.path) === normalizePathForCompare(targetFolder)
+          )
+        : list
+      await Promise.all(
+        targets.map(async (w) => {
+          try {
+            const tree = await window.mdsr.readDirectory(w.path)
+            upsertWorkspace(w.path, tree)
+          } catch {
+            // ignore
+          }
+        })
+      )
+    },
+    [upsertWorkspace]
+  )
 
   const saveCurrentDocument = useCallback(
     async (forceSaveAs = false): Promise<boolean> => {
@@ -124,11 +183,19 @@ export const App: React.FC = () => {
       markSaved(saved.filePath, saved.name)
       void window.mdsr.watchFile(saved.filePath)
       await patchPrefs({ lastOpenFile: saved.filePath })
+      await ensureFileDirInWorkspaces(saved.filePath)
       void refreshWorkspace()
       showToast(`已保存：${saved.name}`)
       return true
     },
-    [getLatestMarkdown, markSaved, patchPrefs, refreshWorkspace, showToast]
+    [
+      ensureFileDirInWorkspaces,
+      getLatestMarkdown,
+      markSaved,
+      patchPrefs,
+      refreshWorkspace,
+      showToast
+    ]
   )
 
   const confirmBeforeDiscard = useCallback(async (): Promise<boolean> => {
@@ -162,11 +229,12 @@ export const App: React.FC = () => {
         })
         void window.mdsr.watchFile(doc.filePath)
         await patchPrefs({ lastOpenFile: doc.filePath })
+        await ensureFileDirInWorkspaces(doc.filePath)
       } catch (err) {
         showToast(`打开文件失败：${err instanceof Error ? err.message : String(err)}`)
       }
     },
-    [confirmBeforeDiscard, loadDocument, patchPrefs, showToast]
+    [confirmBeforeDiscard, ensureFileDirInWorkspaces, loadDocument, patchPrefs, showToast]
   )
 
   const handleNewFile = useCallback(async () => {
@@ -195,7 +263,8 @@ export const App: React.FC = () => {
     })
     void window.mdsr.watchFile(doc.filePath)
     await patchPrefs({ lastOpenFile: doc.filePath })
-  }, [confirmBeforeDiscard, loadDocument, patchPrefs])
+    await ensureFileDirInWorkspaces(doc.filePath)
+  }, [confirmBeforeDiscard, ensureFileDirInWorkspaces, loadDocument, patchPrefs])
 
   const handleOpenFolderDialog = useCallback(async () => {
     const folder = await window.mdsr.openFolderDialog()
@@ -230,18 +299,38 @@ export const App: React.FC = () => {
       setIsMaximized(maxState)
       await refreshCustomThemes()
 
-      // 恢复上次打开的左侧工作区目录
-      const folderToRestore = loadedPrefs.lastWorkspaceFolder || loadedPrefs.recentFolders[0] || null
-      if (folderToRestore) {
-        try {
-          const tree = await window.mdsr.readDirectory(folderToRestore)
-          if (mounted) {
-            setWorkspace(folderToRestore, tree)
-          }
-        } catch {
-          // 目录可能已被移除，静默清理记忆
-          if (loadedPrefs.lastWorkspaceFolder) {
-            void patchPrefs({ lastWorkspaceFolder: null })
+      // 恢复上次打开的多目录工作区（兼容旧版单目录 lastWorkspaceFolder）
+      const savedFolders =
+        loadedPrefs.workspaceFolders.length > 0
+          ? loadedPrefs.workspaceFolders
+          : loadedPrefs.lastWorkspaceFolder
+            ? [loadedPrefs.lastWorkspaceFolder]
+            : loadedPrefs.recentFolders[0]
+              ? [loadedPrefs.recentFolders[0]]
+              : []
+
+      if (savedFolders.length > 0) {
+        const results = await Promise.all(
+          savedFolders.map(async (folder) => {
+            try {
+              const tree = await window.mdsr.readDirectory(folder)
+              return { path: folder, tree }
+            } catch {
+              return null
+            }
+          })
+        )
+        const validWorkspaces = results.filter(
+          (item): item is { path: string; tree: Awaited<ReturnType<typeof window.mdsr.readDirectory>> } =>
+            item !== null
+        )
+        if (mounted) {
+          setWorkspaces(validWorkspaces)
+          if (validWorkspaces.length !== savedFolders.length) {
+            void patchPrefs({
+              workspaceFolders: validWorkspaces.map((w) => w.path),
+              lastWorkspaceFolder: validWorkspaces[validWorkspaces.length - 1]?.path ?? null
+            })
           }
         }
       }
@@ -259,6 +348,7 @@ export const App: React.FC = () => {
               isUntitled: false
             })
             void window.mdsr.watchFile(doc.filePath)
+            await ensureFileDirInWorkspaces(doc.filePath)
           }
         } catch {
           // 文件可能已被移除，静默回退到默认页面
@@ -289,6 +379,7 @@ export const App: React.FC = () => {
     }
   }, [
     confirmBeforeDiscard,
+    ensureFileDirInWorkspaces,
     loadDocument,
     openDocumentByPath,
     patchPrefs,
@@ -296,7 +387,7 @@ export const App: React.FC = () => {
     setExternalChanged,
     setIsMaximized,
     setPrefs,
-    setWorkspace
+    setWorkspaces
   ])
 
   // Sync window title
@@ -634,7 +725,8 @@ export const App: React.FC = () => {
           onNewFile={() => void handleNewFile()}
           onOpenFilePath={(p) => void openDocumentByPath(p)}
           onOpenFolder={() => void handleOpenFolderDialog()}
-          onRefreshFolder={() => void refreshWorkspace()}
+          onRefreshFolder={(folder) => void refreshWorkspace(folder)}
+          onRemoveFolder={(folder) => void removeWorkspaceFolder(folder)}
           onSelectOutline={(pos) => wysiwygRef.current?.scrollToPos(pos)}
           onMoveOutlineSection={handleMoveOutlineSection}
           onScrollDocument={handleScrollDocument}

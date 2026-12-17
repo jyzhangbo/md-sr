@@ -16,6 +16,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   sidebarWidth: 260,
   recentFiles: [],
   recentFolders: [],
+  workspaceFolders: [],
   lastWorkspaceFolder: null,
   lastOpenFile: null
 }

@@ -5,6 +5,11 @@ export interface FileTreeNode {
   children?: FileTreeNode[]
 }
 
+export interface WorkspaceRoot {
+  path: string
+  tree: FileTreeNode[]
+}
+
 export type ImageSaveMode = 'assets' | 'filename-assets' | 'custom'
 export type SidebarTab = 'files' | 'outline'
 export type EditorMode = 'wysiwyg' | 'source'
@@ -25,6 +30,7 @@ export interface AppPreferences {
   sidebarWidth: number
   recentFiles: string[]
   recentFolders: string[]
+  workspaceFolders: string[]
   lastWorkspaceFolder: string | null
   lastOpenFile: string | null
 }

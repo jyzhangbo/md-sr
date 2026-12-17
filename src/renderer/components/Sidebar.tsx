@@ -9,7 +9,8 @@ import {
   FolderPlus,
   GripVertical,
   ListTree,
-  RefreshCw
+  RefreshCw,
+  X
 } from 'lucide-react'
 import type { FileTreeNode, OutlineItem } from '@shared/types'
 import { useAppStore } from '../stores/appStore'
@@ -19,7 +20,8 @@ interface SidebarProps {
   onNewFile: () => void
   onOpenFilePath: (filePath: string) => void
   onOpenFolder: () => void
-  onRefreshFolder: () => void
+  onRefreshFolder: (folderPath?: string) => void
+  onRemoveFolder: (folderPath: string) => void
   onSelectOutline: (pos: number) => void
   onMoveOutlineSection: (source: OutlineItem, target: OutlineItem, position: DropPosition) => void
   onScrollDocument: (where: 'top' | 'bottom') => void
@@ -27,6 +29,7 @@ interface SidebarProps {
 
 type ContextMenuState =
   | { kind: 'node'; x: number; y: number; node: FileTreeNode }
+  | { kind: 'workspace-root'; x: number; y: number; rootPath: string }
   | { kind: 'blank-files'; x: number; y: number }
   | { kind: 'blank-outline'; x: number; y: number }
 
@@ -47,11 +50,28 @@ function collectAllDirPaths(nodes: FileTreeNode[], acc: string[] = []): string[]
   return acc
 }
 
+function collectAncestorDirs(nodes: FileTreeNode[], targetLower: string, chain: string[] = []): string[] | null {
+  for (const n of nodes) {
+    if (!n.isDirectory) {
+      if (n.path.toLowerCase() === targetLower) return chain
+    } else if (n.children) {
+      const found = collectAncestorDirs(n.children, targetLower, [...chain, n.path])
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function getFolderDisplayName(folderPath: string): string {
+  return folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
   onNewFile,
   onOpenFilePath,
   onOpenFolder,
   onRefreshFolder,
+  onRemoveFolder,
   onSelectOutline,
   onMoveOutlineSection,
   onScrollDocument
@@ -59,8 +79,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const prefs = useAppStore((s) => s.prefs)
   const patchPrefs = useAppStore((s) => s.patchPrefs)
   const setSidebarTab = useAppStore((s) => s.setSidebarTab)
-  const workspaceFolder = useAppStore((s) => s.workspaceFolder)
-  const fileTree = useAppStore((s) => s.fileTree)
+  const workspaces = useAppStore((s) => s.workspaces)
   const activeFilePath = useAppStore((s) => s.filePath)
   const outline = useAppStore((s) => s.outline)
   const activeHeadingIndex = useAppStore((s) => s.activeHeadingIndex)
@@ -68,12 +87,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const showToast = useAppStore((s) => s.showToast)
 
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set())
+  const [collapsedRoots, setCollapsedRoots] = useState<Set<string>>(new Set())
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null)
   const [inlinePrompt, setInlinePrompt] = useState<{
     kind: 'new-file' | 'new-folder' | 'rename'
     parentOrTarget: string
     value: string
   } | null>(null)
+
+  // 当前活动文件变化时，自动展开其所在的根目录和祖先子文件夹
+  useEffect(() => {
+    if (!activeFilePath || workspaces.length === 0) return
+    const targetLower = activeFilePath.toLowerCase()
+    for (const ws of workspaces) {
+      const ancestors = collectAncestorDirs(ws.tree, targetLower)
+      if (ancestors !== null) {
+        setCollapsedRoots((prev) => {
+          if (!prev.has(ws.path)) return prev
+          const next = new Set(prev)
+          next.delete(ws.path)
+          return next
+        })
+        if (ancestors.length > 0) {
+          setExpandedDirs((prev) => {
+            const next = new Set(prev)
+            for (const dir of ancestors) next.add(dir)
+            return next
+          })
+        }
+        break
+      }
+    }
+  }, [activeFilePath, workspaces])
 
   // Outline drag state
   const [dragSourceIdx, setDragSourceIdx] = useState<number | null>(null)
@@ -126,6 +171,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const next = new Set(prev)
       if (next.has(dirPath)) next.delete(dirPath)
       else next.add(dirPath)
+      return next
+    })
+  }
+
+  const toggleRoot = (rootPath: string) => {
+    setCollapsedRoots((prev) => {
+      const next = new Set(prev)
+      if (next.has(rootPath)) next.delete(rootPath)
+      else next.add(rootPath)
       return next
     })
   }
@@ -210,9 +264,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   if (!prefs.sidebarVisible) return null
 
-  const workspaceTitle = workspaceFolder
-    ? workspaceFolder.split(/[\\/]/).filter(Boolean).pop() || workspaceFolder
-    : null
+  const primaryWorkspace = workspaces[0]?.path ?? null
 
   return (
     <aside
@@ -245,44 +297,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             setCtxMenu({ kind: 'blank-files', x: pos.x, y: pos.y })
           }}
         >
-          {workspaceFolder ? (
+          {workspaces.length > 0 ? (
             <>
               <div className="mdsr-workspace-header">
-                <span className="mdsr-workspace-name" title={workspaceFolder}>
-                  {workspaceTitle}
+                <span className="mdsr-workspace-name">
+                  目录 ({workspaces.length})
                 </span>
                 <div className="mdsr-workspace-actions">
-                  <button
-                    type="button"
-                    title="新建 Markdown 文件"
-                    onClick={() =>
-                      setInlinePrompt({
-                        kind: 'new-file',
-                        parentOrTarget: workspaceFolder,
-                        value: '新建文档.md'
-                      })
-                    }
-                  >
-                    <FilePlus size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    title="新建文件夹"
-                    onClick={() =>
-                      setInlinePrompt({
-                        kind: 'new-folder',
-                        parentOrTarget: workspaceFolder,
-                        value: '新文件夹'
-                      })
-                    }
-                  >
+                  <button type="button" title="添加文件夹到目录栏" onClick={onOpenFolder}>
                     <FolderPlus size={14} />
                   </button>
-                  <button type="button" title="刷新目录" onClick={onRefreshFolder}>
+                  <button type="button" title="刷新全部目录" onClick={() => onRefreshFolder()}>
                     <RefreshCw size={13} />
-                  </button>
-                  <button type="button" title="切换文件夹" onClick={onOpenFolder}>
-                    <FolderOpen size={14} />
                   </button>
                 </div>
               </div>
@@ -303,11 +329,83 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
 
               <div className="mdsr-tree-scroll">
-                {fileTree.length > 0 ? (
-                  renderTreeNodes(fileTree)
-                ) : (
-                  <div className="mdsr-sidebar-empty">当前目录下暂无 Markdown 文件</div>
-                )}
+                {workspaces.map((ws) => {
+                  const isCollapsed = collapsedRoots.has(ws.path)
+                  const title = getFolderDisplayName(ws.path)
+                  return (
+                    <div key={ws.path} className="mdsr-ws-group">
+                      <div
+                        className="mdsr-ws-root-header"
+                        title={ws.path}
+                        onClick={() => toggleRoot(ws.path)}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          const pos = clampMenuPos(e.clientX, e.clientY)
+                          setCtxMenu({ kind: 'workspace-root', x: pos.x, y: pos.y, rootPath: ws.path })
+                        }}
+                      >
+                        <span className="mdsr-tree-chevron">
+                          {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                        </span>
+                        <span className="mdsr-ws-root-name">{title}</span>
+                        <div
+                          className="mdsr-ws-root-actions"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            title="在此目录新建文档"
+                            onClick={() =>
+                              setInlinePrompt({
+                                kind: 'new-file',
+                                parentOrTarget: ws.path,
+                                value: '新建文档.md'
+                              })
+                            }
+                          >
+                            <FilePlus size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            title="在此目录新建文件夹"
+                            onClick={() =>
+                              setInlinePrompt({
+                                kind: 'new-folder',
+                                parentOrTarget: ws.path,
+                                value: '新文件夹'
+                              })
+                            }
+                          >
+                            <FolderPlus size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            title="刷新此目录"
+                            onClick={() => onRefreshFolder(ws.path)}
+                          >
+                            <RefreshCw size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            title="从目录栏移除"
+                            onClick={() => onRemoveFolder(ws.path)}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {!isCollapsed && (
+                        ws.tree.length > 0 ? (
+                          renderTreeNodes(ws.tree, 1)
+                        ) : (
+                          <div className="mdsr-ws-empty">暂无 Markdown 文件</div>
+                        )
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             </>
           ) : (
@@ -488,41 +586,86 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </>
           )}
 
+          {ctxMenu.kind === 'workspace-root' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setInlinePrompt({
+                    kind: 'new-file',
+                    parentOrTarget: ctxMenu.rootPath,
+                    value: '新建文档.md'
+                  })
+                  setCtxMenu(null)
+                }}
+              >
+                在此新建文档
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInlinePrompt({
+                    kind: 'new-folder',
+                    parentOrTarget: ctxMenu.rootPath,
+                    value: '新文件夹'
+                  })
+                  setCtxMenu(null)
+                }}
+              >
+                在此新建文件夹
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onRefreshFolder(ctxMenu.rootPath)
+                  setCtxMenu(null)
+                }}
+              >
+                刷新此目录
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void window.mdsr.showInExplorer(ctxMenu.rootPath)
+                  setCtxMenu(null)
+                }}
+              >
+                在资源管理器中打开
+              </button>
+              <div className="mdsr-dropdown-sep" />
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  onRemoveFolder(ctxMenu.rootPath)
+                  setCtxMenu(null)
+                }}
+              >
+                从目录栏移除
+              </button>
+            </>
+          )}
+
           {ctxMenu.kind === 'blank-files' && (
             <>
-              {workspaceFolder ? (
+              {primaryWorkspace ? (
                 <>
                   <button
                     type="button"
                     onClick={() => {
-                      setInlinePrompt({
-                        kind: 'new-file',
-                        parentOrTarget: workspaceFolder,
-                        value: '新建文档.md'
-                      })
+                      onOpenFolder()
                       setCtxMenu(null)
                     }}
                   >
-                    新建 Markdown 文件
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInlinePrompt({
-                        kind: 'new-folder',
-                        parentOrTarget: workspaceFolder,
-                        value: '新文件夹'
-                      })
-                      setCtxMenu(null)
-                    }}
-                  >
-                    新建文件夹
+                    添加文件夹到目录栏...
                   </button>
                   <div className="mdsr-dropdown-sep" />
                   <button
                     type="button"
                     onClick={() => {
-                      setExpandedDirs(new Set(collectAllDirPaths(fileTree)))
+                      setCollapsedRoots(new Set())
+                      const allDirs = workspaces.flatMap((w) => collectAllDirPaths(w.tree))
+                      setExpandedDirs(new Set(allDirs))
                       setCtxMenu(null)
                     }}
                   >
@@ -535,7 +678,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       setCtxMenu(null)
                     }}
                   >
-                    折叠全部文件夹
+                    折叠全部子文件夹
                   </button>
                   <button
                     type="button"
@@ -544,26 +687,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       setCtxMenu(null)
                     }}
                   >
-                    刷新目录
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void window.mdsr.showInExplorer(workspaceFolder)
-                      setCtxMenu(null)
-                    }}
-                  >
-                    在资源管理器中打开工作区
-                  </button>
-                  <div className="mdsr-dropdown-sep" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenFolder()
-                      setCtxMenu(null)
-                    }}
-                  >
-                    切换工作区文件夹...
+                    刷新全部目录
                   </button>
                 </>
               ) : (
