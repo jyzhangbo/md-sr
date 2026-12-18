@@ -1044,6 +1044,11 @@ body,
   border-collapse: collapse;
   width: 100%;
   margin: 1.2em 0;
+  table-layout: auto;
+}
+
+/* 仅在用户手动拖拽过列宽后切换为 fixed，未拖拽时由浏览器按内容宽度自适应 */
+.mdsr-prosemirror table:has(col[style^="width:"]) {
   table-layout: fixed;
 }
 
