@@ -49,6 +49,7 @@ interface MermaidLightboxProps {
 }
 
 const MermaidLightbox: React.FC<MermaidLightboxProps> = ({ svg, onClose }) => {
+  const naturalWidth = extractSvgNaturalWidth(svg) ?? 960
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
@@ -93,8 +94,8 @@ const MermaidLightbox: React.FC<MermaidLightboxProps> = ({ svg, onClose }) => {
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!dragging) return
     setOffset({
-      x: dragStartRef.current.offsetX + (e.clientX - dragStartRef.current.mouseX),
-      y: dragStartRef.current.offsetY + (e.clientY - dragStartRef.current.mouseY)
+      x: Math.round(dragStartRef.current.offsetX + (e.clientX - dragStartRef.current.mouseX)),
+      y: Math.round(dragStartRef.current.offsetY + (e.clientY - dragStartRef.current.mouseY))
     })
   }
 
@@ -104,6 +105,9 @@ const MermaidLightbox: React.FC<MermaidLightboxProps> = ({ svg, onClose }) => {
     setScale(1)
     setOffset({ x: 0, y: 0 })
   }
+
+  // 直接按真实像素宽度渲染 SVG（避免 transform: scale 触发低分辨率位图拉伸导致文字模糊）
+  const renderedWidth = Math.max(240, Math.round(naturalWidth * scale))
 
   return createPortal(
     <div
@@ -149,7 +153,8 @@ const MermaidLightbox: React.FC<MermaidLightboxProps> = ({ svg, onClose }) => {
         <div
           className="mdsr-mermaid-lightbox-canvas"
           style={{
-            transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`
+            width: `${renderedWidth}px`,
+            transform: `translate(${offset.x}px, ${offset.y}px)`
           }}
           dangerouslySetInnerHTML={{ __html: svg }}
         />

@@ -1540,13 +1540,13 @@ body,
 }
 
 .mdsr-mermaid-lightbox-canvas {
-  transform-origin: center center;
-  will-change: transform;
+  flex-shrink: 0;
 }
 
 .mdsr-mermaid-lightbox-canvas svg {
+  width: 100% !important;
   max-width: none !important;
-  height: auto;
+  height: auto !important;
   display: block;
 }
 
