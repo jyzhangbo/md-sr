@@ -43,6 +43,10 @@ const api: MdsrApi = {
   renamePath: (oldPath: string, newName: string) =>
     ipcRenderer.invoke('file:rename', oldPath, newName),
   deletePath: (targetPath: string) => ipcRenderer.invoke('file:delete', targetPath),
+  copyPathToClipboard: (targetPath: string) =>
+    ipcRenderer.invoke('file:copy-path', targetPath),
+  pasteFilesToDir: (targetDir: string) =>
+    ipcRenderer.invoke('file:paste-to-dir', targetDir),
   showInExplorer: (targetPath: string) =>
     ipcRenderer.invoke('file:show-in-explorer', targetPath),
   openExternalUrl: (url: string) => ipcRenderer.invoke('file:open-external', url),

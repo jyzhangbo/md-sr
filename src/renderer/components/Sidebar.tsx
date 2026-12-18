@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   FilePlus,
   FileText,
   Folder,
@@ -66,6 +67,14 @@ function getFolderDisplayName(folderPath: string): string {
   return folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath
 }
 
+function getParentDirPath(targetPath: string): string {
+  const trimmed = targetPath.replace(/[\\/]+$/, '')
+  const lastSep = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'))
+  if (lastSep <= 0) return targetPath
+  const parent = trimmed.slice(0, lastSep)
+  return /^[a-zA-Z]:$/.test(parent) ? `${parent}\\` : parent
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
   onNewFile,
   onOpenFilePath,
@@ -89,6 +98,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set())
   const [collapsedRoots, setCollapsedRoots] = useState<Set<string>>(new Set())
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null)
+  const selectedDirRef = useRef<string | null>(null)
   const [inlinePrompt, setInlinePrompt] = useState<{
     kind: 'new-file' | 'new-folder' | 'rename'
     parentOrTarget: string
@@ -176,12 +186,61 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }
 
   const toggleRoot = (rootPath: string) => {
+    selectedDirRef.current = rootPath
     setCollapsedRoots((prev) => {
       const next = new Set(prev)
       if (next.has(rootPath)) next.delete(rootPath)
       else next.add(rootPath)
       return next
     })
+  }
+
+  const handleCopyPath = async (targetPath: string) => {
+    try {
+      await window.mdsr.copyPathToClipboard(targetPath)
+      showToast(`已复制：${getFolderDisplayName(targetPath)}`)
+    } catch (err) {
+      showToast(`复制失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const handlePasteIntoDir = async (targetDir: string) => {
+    try {
+      const res = await window.mdsr.pasteFilesToDir(targetDir)
+      if (res.pastedPaths.length === 0) {
+        if (res.skippedCount > 0) {
+          showToast('粘贴失败：源文件不存在或无法粘贴到自身子目录')
+        } else {
+          showToast('剪贴板中没有可粘贴的文件')
+        }
+        return
+      }
+
+      // 展开目标目录并刷新文件树，使粘贴后的文件立即可见
+      setCollapsedRoots((prev) => {
+        if (!prev.has(targetDir)) return prev
+        const next = new Set(prev)
+        next.delete(targetDir)
+        return next
+      })
+      setExpandedDirs((prev) => {
+        const next = new Set(prev)
+        next.add(targetDir)
+        return next
+      })
+      onRefreshFolder()
+
+      const total = res.pastedPaths.length
+      if (res.nonMarkdownCount === total) {
+        showToast(`已粘贴 ${total} 个文件（仅 Markdown 文件和文件夹会显示在目录栏）`)
+      } else if (res.nonMarkdownCount > 0) {
+        showToast(`已粘贴 ${total} 个项目（其中 ${res.nonMarkdownCount} 个非 Markdown 文件不显示）`)
+      } else {
+        showToast(`已粘贴 ${total} 个项目`)
+      }
+    } catch (err) {
+      showToast(`粘贴失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   const submitInlinePrompt = async () => {
@@ -225,8 +284,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             style={{ paddingLeft: `${10 + depth * 14}px` }}
             title={node.path}
             onClick={() => {
-              if (node.isDirectory) toggleDir(node.path)
-              else onOpenFilePath(node.path)
+              if (node.isDirectory) {
+                selectedDirRef.current = node.path
+                toggleDir(node.path)
+              } else {
+                selectedDirRef.current = getParentDirPath(node.path)
+                onOpenFilePath(node.path)
+              }
             }}
             onContextMenu={(e) => {
               e.preventDefault()
@@ -291,6 +355,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {prefs.sidebarTab === 'files' ? (
         <div
           className="mdsr-sidebar-body"
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+              const target = selectedDirRef.current || primaryWorkspace
+              if (target) {
+                e.preventDefault()
+                void handlePasteIntoDir(target)
+              }
+            }
+          }}
           onContextMenu={(e) => {
             e.preventDefault()
             const pos = clampMenuPos(e.clientX, e.clientY, 210, 290)
@@ -378,6 +453,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             }
                           >
                             <FolderPlus size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            title="粘贴文件到此目录 (Ctrl+V)"
+                            onClick={() => void handlePasteIntoDir(ws.path)}
+                          >
+                            <ClipboardPaste size={13} />
                           </button>
                           <button
                             type="button"
@@ -550,6 +632,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  const target = ctxMenu.node.path
+                  setCtxMenu(null)
+                  void handleCopyPath(target)
+                }}
+              >
+                复制
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetDir = ctxMenu.node.isDirectory
+                    ? ctxMenu.node.path
+                    : getParentDirPath(ctxMenu.node.path)
+                  setCtxMenu(null)
+                  void handlePasteIntoDir(targetDir)
+                }}
+              >
+                {ctxMenu.node.isDirectory ? '粘贴到此文件夹' : '粘贴到所在目录'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setInlinePrompt({
                     kind: 'rename',
                     parentOrTarget: ctxMenu.node.path,
@@ -617,6 +721,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  const root = ctxMenu.rootPath
+                  setCtxMenu(null)
+                  void handlePasteIntoDir(root)
+                }}
+              >
+                粘贴到此目录
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   onRefreshFolder(ctxMenu.rootPath)
                   setCtxMenu(null)
                 }}
@@ -650,6 +764,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <>
               {primaryWorkspace ? (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedDirRef.current || primaryWorkspace
+                      setCtxMenu(null)
+                      void handlePasteIntoDir(target)
+                    }}
+                  >
+                    粘贴到目录
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

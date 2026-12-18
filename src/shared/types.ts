@@ -62,6 +62,12 @@ export interface SaveImageResult {
   absolutePath: string
 }
 
+export interface PasteFilesResult {
+  pastedPaths: string[]
+  skippedCount: number
+  nonMarkdownCount: number
+}
+
 export interface OutlineItem {
   id: string
   level: number
@@ -95,6 +101,8 @@ export interface MdsrApi {
   createFolder: (parentDir: string, folderName: string) => Promise<string>
   renamePath: (oldPath: string, newName: string) => Promise<string>
   deletePath: (targetPath: string) => Promise<void>
+  copyPathToClipboard: (targetPath: string) => Promise<void>
+  pasteFilesToDir: (targetDir: string) => Promise<PasteFilesResult>
   showInExplorer: (targetPath: string) => Promise<void>
   openExternalUrl: (url: string) => Promise<void>
   confirmUnsavedDialog: (fileName: string) => Promise<'save' | 'discard' | 'cancel'>

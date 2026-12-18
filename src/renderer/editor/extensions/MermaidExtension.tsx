@@ -1,11 +1,17 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Node, InputRule, mergeAttributes } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
+import { Code2, Maximize2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react'
 import mermaid from 'mermaid'
 import { BUILTIN_THEMES } from '@shared/constants'
 import { useAppStore } from '../../stores/appStore'
 
 let lastMermaidDark: boolean | null = null
+
+const MIN_INLINE_ZOOM = 0.5
+const MAX_INLINE_ZOOM = 4
+const ZOOM_STEP = 0.25
 
 function ensureMermaidTheme(isDark: boolean): void {
   if (lastMermaidDark === isDark) return
@@ -18,13 +24,151 @@ function ensureMermaidTheme(isDark: boolean): void {
   })
 }
 
+function clampZoom(val: number, min: number, max: number): number {
+  return Math.round(Math.min(max, Math.max(min, val)) * 100) / 100
+}
+
+/** 从 Mermaid 生成的 SVG 字符串中提取原始宽度（优先 viewBox） */
+function extractSvgNaturalWidth(svgMarkup: string): number | null {
+  const vbMatch = svgMarkup.match(/viewBox=["'][\s]*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)[\s]*["']/i)
+  if (vbMatch) {
+    const w = parseFloat(vbMatch[1])
+    if (Number.isFinite(w) && w > 0) return w
+  }
+  const wMatch = svgMarkup.match(/<svg[^>]*\bwidth=["']([\d.]+)(?:px)?["']/i)
+  if (wMatch) {
+    const w = parseFloat(wMatch[1])
+    if (Number.isFinite(w) && w > 0) return w
+  }
+  return null
+}
+
+interface MermaidLightboxProps {
+  svg: string
+  onClose: () => void
+}
+
+const MermaidLightbox: React.FC<MermaidLightboxProps> = ({ svg, onClose }) => {
+  const [scale, setScale] = useState(1)
+  const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
+  const dragStartRef = useRef({ mouseX: 0, mouseY: 0, offsetX: 0, offsetY: 0 })
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      } else if (e.key === '+' || e.key === '=') {
+        setScale((s) => clampZoom(s + ZOOM_STEP, 0.3, 6))
+      } else if (e.key === '-') {
+        setScale((s) => clampZoom(s - ZOOM_STEP, 0.3, 6))
+      } else if (e.key === '0') {
+        setScale(1)
+        setOffset({ x: 0, y: 0 })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const delta = e.deltaY < 0 ? 0.15 : -0.15
+    setScale((s) => clampZoom(s + delta, 0.3, 6))
+  }
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    setDragging(true)
+    dragStartRef.current = {
+      mouseX: e.clientX,
+      mouseY: e.clientY,
+      offsetX: offset.x,
+      offsetY: offset.y
+    }
+  }
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!dragging) return
+    setOffset({
+      x: dragStartRef.current.offsetX + (e.clientX - dragStartRef.current.mouseX),
+      y: dragStartRef.current.offsetY + (e.clientY - dragStartRef.current.mouseY)
+    })
+  }
+
+  const stopDragging = () => setDragging(false)
+
+  const resetView = () => {
+    setScale(1)
+    setOffset({ x: 0, y: 0 })
+  }
+
+  return createPortal(
+    <div
+      className="mdsr-mermaid-lightbox no-print"
+      onClick={onClose}
+      onMouseMove={handleMouseMove}
+      onMouseUp={stopDragging}
+      onMouseLeave={stopDragging}
+    >
+      <div className="mdsr-mermaid-lightbox-toolbar" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          title="缩小 (-)"
+          onClick={() => setScale((s) => clampZoom(s - ZOOM_STEP, 0.3, 6))}
+        >
+          <ZoomOut size={15} />
+        </button>
+        <button type="button" className="zoom-label" title="重置缩放 (0)" onClick={resetView}>
+          {Math.round(scale * 100)}%
+        </button>
+        <button
+          type="button"
+          title="放大 (+)"
+          onClick={() => setScale((s) => clampZoom(s + ZOOM_STEP, 0.3, 6))}
+        >
+          <ZoomIn size={15} />
+        </button>
+        <button type="button" title="重置位置与比例" onClick={resetView}>
+          <RotateCcw size={14} />
+        </button>
+        <span className="mdsr-mermaid-lightbox-hint">滚轮缩放 · 左键拖拽平移</span>
+        <button type="button" title="关闭 (Esc)" onClick={onClose}>
+          <X size={16} />
+        </button>
+      </div>
+
+      <div
+        className={`mdsr-mermaid-lightbox-stage ${dragging ? 'is-dragging' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+        onWheel={handleWheel}
+        onMouseDown={handleMouseDown}
+      >
+        <div
+          className="mdsr-mermaid-lightbox-canvas"
+          style={{
+            transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`
+          }}
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 const MermaidBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, selected, editor }) => {
   const code = String(node.attrs.code ?? '')
   const [editing, setEditing] = useState(code.trim() === '')
   const [draft, setDraft] = useState(code)
   const [svg, setSvg] = useState<string>('')
   const [error, setError] = useState<string | null>(null)
+  const [zoom, setZoom] = useState<number>(1)
+  const [lightboxOpen, setLightboxOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
   const reactId = useId().replace(/[^a-zA-Z0-9]/g, '')
 
   const themeId = useAppStore((s) => s.prefs.theme)
@@ -93,6 +237,17 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, sel
     editor.commands.focus()
   }
 
+  // 计算页内缩放宽度：100% 时自适应容器，放大/缩小时按基准宽度等比缩放并支持横向滚动
+  const svgContainerStyle: React.CSSProperties | undefined = (() => {
+    if (!svg || zoom === 1) return undefined
+    const naturalW = extractSvgNaturalWidth(svg)
+    const previewW = previewRef.current ? previewRef.current.clientWidth - 28 : 800
+    const baseW = naturalW ? Math.min(naturalW, Math.max(previewW, 320)) : Math.max(previewW, 320)
+    return {
+      width: `${Math.round(baseW * zoom)}px`
+    }
+  })()
+
   return (
     <NodeViewWrapper
       className={`mdsr-mermaid-block ${selected ? 'is-selected' : ''} ${editing ? 'is-editing' : ''}`}
@@ -139,18 +294,74 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, sel
         </div>
       )}
 
+      {svg && (
+        <div
+          className="mdsr-mermaid-toolbar no-print"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            title="缩小"
+            onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP, MIN_INLINE_ZOOM, MAX_INLINE_ZOOM))}
+          >
+            <ZoomOut size={13} />
+          </button>
+          <button
+            type="button"
+            className="zoom-label"
+            title="点击重置为 100%"
+            onClick={() => setZoom(1)}
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            title="放大"
+            onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP, MIN_INLINE_ZOOM, MAX_INLINE_ZOOM))}
+          >
+            <ZoomIn size={13} />
+          </button>
+          <button
+            type="button"
+            title="全屏查看（支持滚轮缩放与拖拽）"
+            onClick={() => setLightboxOpen(true)}
+          >
+            <Maximize2 size={13} />
+          </button>
+          <button
+            type="button"
+            title="编辑 Mermaid 代码"
+            onClick={() => setEditing((v) => !v)}
+          >
+            <Code2 size={13} />
+          </button>
+        </div>
+      )}
+
       <div
-        className="mdsr-mermaid-preview"
-        onClick={() => setEditing(true)}
-        title="点击编辑 Mermaid 图表"
+        ref={previewRef}
+        className={`mdsr-mermaid-preview ${zoom > 1 ? 'is-zoomed' : ''}`}
+        onDoubleClick={() => setEditing(true)}
+        onClick={() => {
+          if (!svg) setEditing(true)
+        }}
+        title={svg ? '双击编辑 Mermaid 代码，右上角可放大/全屏查看' : '点击输入 Mermaid 图表代码'}
       >
         {error && <div className="mdsr-mermaid-error">Mermaid 语法错误：{error}</div>}
         {svg ? (
-          <div className="mdsr-mermaid-svg" dangerouslySetInnerHTML={{ __html: svg }} />
+          <div
+            className={`mdsr-mermaid-svg ${zoom !== 1 ? 'is-scaled' : ''}`}
+            style={svgContainerStyle}
+            dangerouslySetInnerHTML={{ __html: svg }}
+          />
         ) : (
           !error && <div className="mdsr-mermaid-empty">点击输入 Mermaid 图表代码...</div>
         )}
       </div>
+
+      {lightboxOpen && svg && (
+        <MermaidLightbox svg={svg} onClose={() => setLightboxOpen(false)} />
+      )}
     </NodeViewWrapper>
   )
 }

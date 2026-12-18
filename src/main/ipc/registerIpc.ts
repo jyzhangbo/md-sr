@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'child_process'
 import { existsSync, readdirSync } from 'fs'
 import path from 'path'
@@ -12,6 +12,8 @@ import {
 import {
   createMarkdownFile,
   createSubFolder,
+  pastePathsIntoDirectory,
+  readClipboardFilePaths,
   readDirectoryTree,
   readDocument,
   renameFileOrFolder,
@@ -28,6 +30,8 @@ export interface WindowLifecycleHooks {
   getLaunchFileForWindow: (windowId: number) => string | null
   allowWindowClose: (windowId: number) => void
 }
+
+let internalCopiedPaths: string[] = []
 
 function getSenderWindow(event: Electron.IpcMainInvokeEvent): BrowserWindow | null {
   return BrowserWindow.fromWebContents(event.sender)
@@ -165,6 +169,21 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
 
   ipcMain.handle('file:delete', async (_event, targetPath: string) => {
     await trashFileOrFolder(targetPath)
+  })
+
+  ipcMain.handle('file:copy-path', async (_event, targetPath: string) => {
+    internalCopiedPaths = [targetPath]
+    // 写入纯文本路径同时清除系统剪贴板中旧的 FileNameW，确保以本次复制为准
+    clipboard.writeText(targetPath)
+  })
+
+  ipcMain.handle('file:paste-to-dir', async (_event, targetDir: string) => {
+    const clipboardPaths = await readClipboardFilePaths()
+    const sources = clipboardPaths.length > 0 ? clipboardPaths : internalCopiedPaths
+    if (sources.length === 0) {
+      return { pastedPaths: [], skippedCount: 0, nonMarkdownCount: 0 }
+    }
+    return pastePathsIntoDirectory(sources, targetDir)
   })
 
   ipcMain.handle('file:show-in-explorer', async (_event, targetPath: string) => {
