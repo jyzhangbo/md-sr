@@ -1460,18 +1460,14 @@ body,
 
 .mdsr-mermaid-svg {
   margin: 0 auto;
+  flex-shrink: 0;
 }
 
 .mdsr-mermaid-svg svg {
-  max-width: 100%;
-  height: auto;
-  display: block;
-}
-
-.mdsr-mermaid-svg.is-scaled svg {
-  width: 100%;
+  width: 100% !important;
   max-width: none !important;
-  height: auto;
+  height: auto !important;
+  display: block;
 }
 
 /* Mermaid Fullscreen Lightbox */

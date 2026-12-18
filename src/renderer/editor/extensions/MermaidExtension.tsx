@@ -242,10 +242,18 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, sel
     editor.commands.focus()
   }
 
-  // 计算页内缩放宽度：100% 时自适应容器，放大/缩小时按基准宽度等比缩放并支持横向滚动
+  // 计算页内缩放宽度：
+  // 100% 时按自然宽度（不超过容器宽度）完整铺开，避免 flex 下 width="100%" SVG 被压缩为 300px；
+  // 放大/缩小时严格按同一基准宽度等比缩放，保证 75% < 100% < 125% 单调一致
   const svgContainerStyle: React.CSSProperties | undefined = (() => {
-    if (!svg || zoom === 1) return undefined
+    if (!svg) return undefined
     const naturalW = extractSvgNaturalWidth(svg)
+    if (zoom === 1) {
+      return {
+        width: '100%',
+        maxWidth: naturalW ? `${Math.round(naturalW)}px` : '100%'
+      }
+    }
     const previewW = previewRef.current ? previewRef.current.clientWidth - 28 : 800
     const baseW = naturalW ? Math.min(naturalW, Math.max(previewW, 320)) : Math.max(previewW, 320)
     return {
