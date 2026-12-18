@@ -2,7 +2,13 @@ import { clipboard, shell } from 'electron'
 import { execFile } from 'child_process'
 import { promises as fs } from 'fs'
 import path from 'path'
-import type { DocumentPayload, FileTreeNode, PasteFilesResult } from '@shared/types'
+import type {
+  DocumentPayload,
+  FileTreeNode,
+  PasteFilesResult,
+  WorkspaceSearchFileResult,
+  WorkspaceSearchMatch
+} from '@shared/types'
 
 const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown', '.mdown', '.mkd', '.mkdn', '.txt'])
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.vscode', '.idea', '__pycache__'])
@@ -203,4 +209,97 @@ export async function pastePathsIntoDirectory(
   }
 
   return { pastedPaths, skippedCount, nonMarkdownCount }
+}
+
+const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024
+const MAX_TOTAL_SEARCH_MATCHES = 300
+
+async function collectMarkdownFiles(dirPath: string, depth = 0, out: string[] = []): Promise<string[]> {
+  if (depth > 8) return out
+  let entries
+  try {
+    entries = await fs.readdir(dirPath, { withFileTypes: true })
+  } catch {
+    return out
+  }
+
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const fullPath = path.join(dirPath, entry.name)
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRS.has(entry.name) || entry.name.endsWith('.assets')) continue
+      await collectMarkdownFiles(fullPath, depth + 1, out)
+    } else if (entry.isFile() && isMarkdownFile(entry.name)) {
+      out.push(fullPath)
+    }
+  }
+  return out
+}
+
+export async function searchInWorkspaces(
+  folders: string[],
+  rawQuery: string,
+  caseSensitive = false
+): Promise<WorkspaceSearchFileResult[]> {
+  const query = rawQuery.trim()
+  if (!query || folders.length === 0) return []
+
+  const needle = caseSensitive ? query : query.toLowerCase()
+  const uniqueFiles = new Set<string>()
+  for (const folder of folders) {
+    const files = await collectMarkdownFiles(folder)
+    for (const f of files) uniqueFiles.add(path.resolve(f))
+  }
+
+  const results: WorkspaceSearchFileResult[] = []
+  let totalMatches = 0
+
+  for (const filePath of uniqueFiles) {
+    if (totalMatches >= MAX_TOTAL_SEARCH_MATCHES) break
+    try {
+      const stat = await fs.stat(filePath)
+      if (stat.size > MAX_SEARCH_FILE_BYTES) continue
+
+      const content = await fs.readFile(filePath, 'utf-8')
+      const lines = content.split(/\r?\n/)
+      const matches: WorkspaceSearchMatch[] = []
+
+      for (let i = 0; i < lines.length; i++) {
+        if (totalMatches >= MAX_TOTAL_SEARCH_MATCHES) break
+        const rawLine = lines[i]
+        const hay = caseSensitive ? rawLine : rawLine.toLowerCase()
+        const idx = hay.indexOf(needle)
+        if (idx === -1) continue
+
+        // 截取匹配点附近摘要，避免超长单行拖慢渲染
+        const previewStart = Math.max(0, idx - 32)
+        const previewEnd = Math.min(rawLine.length, idx + needle.length + 68)
+        const snippet =
+          (previewStart > 0 ? '…' : '') +
+          rawLine.slice(previewStart, previewEnd) +
+          (previewEnd < rawLine.length ? '…' : '')
+        const offsetDelta = (previewStart > 0 ? 1 : 0) - previewStart
+
+        matches.push({
+          line: i + 1,
+          text: snippet,
+          matchStart: idx + offsetDelta,
+          matchEnd: idx + needle.length + offsetDelta
+        })
+        totalMatches += 1
+      }
+
+      if (matches.length > 0) {
+        results.push({
+          filePath,
+          fileName: path.basename(filePath),
+          matches
+        })
+      }
+    } catch {
+      // 跳过无权限或已被移除的文件
+    }
+  }
+
+  return results
 }

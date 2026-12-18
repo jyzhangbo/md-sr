@@ -16,10 +16,12 @@ import {
 import type { FileTreeNode, OutlineItem } from '@shared/types'
 import { useAppStore } from '../stores/appStore'
 import type { DropPosition } from '../editor/outlineMove'
+import { WorkspaceSearchPanel } from './WorkspaceSearchPanel'
 
 interface SidebarProps {
   onNewFile: () => void
   onOpenFilePath: (filePath: string) => void
+  onOpenSearchMatch: (filePath: string, query: string, caseSensitive: boolean) => void
   onOpenFolder: () => void
   onRefreshFolder: (folderPath?: string) => void
   onRemoveFolder: (folderPath: string) => void
@@ -78,6 +80,7 @@ function getParentDirPath(targetPath: string): string {
 export const Sidebar: React.FC<SidebarProps> = ({
   onNewFile,
   onOpenFilePath,
+  onOpenSearchMatch,
   onOpenFolder,
   onRefreshFolder,
   onRemoveFolder,
@@ -350,9 +353,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           大纲
         </button>
+        <button
+          type="button"
+          className={prefs.sidebarTab === 'search' ? 'active' : ''}
+          onClick={() => setSidebarTab('search')}
+        >
+          搜索
+        </button>
       </div>
 
-      {prefs.sidebarTab === 'files' ? (
+      {prefs.sidebarTab === 'search' ? (
+        <WorkspaceSearchPanel onOpenMatch={onOpenSearchMatch} />
+      ) : prefs.sidebarTab === 'files' ? (
         <div
           className="mdsr-sidebar-body"
           tabIndex={-1}

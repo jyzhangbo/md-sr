@@ -47,6 +47,8 @@ const api: MdsrApi = {
     ipcRenderer.invoke('file:copy-path', targetPath),
   pasteFilesToDir: (targetDir: string) =>
     ipcRenderer.invoke('file:paste-to-dir', targetDir),
+  searchWorkspaces: (folders: string[], query: string, caseSensitive = false) =>
+    ipcRenderer.invoke('file:search-workspaces', folders, query, caseSensitive),
   showInExplorer: (targetPath: string) =>
     ipcRenderer.invoke('file:show-in-explorer', targetPath),
   openExternalUrl: (url: string) => ipcRenderer.invoke('file:open-external', url),
@@ -55,11 +57,18 @@ const api: MdsrApi = {
 
   watchFile: (filePath: string) => ipcRenderer.invoke('file:watch', filePath),
   unwatchFile: () => ipcRenderer.invoke('file:unwatch'),
+  watchWorkspaces: (folders: string[]) => ipcRenderer.invoke('workspace:watch', folders),
 
   onExternalFileChange: (cb) => {
     const listener = (_event: Electron.IpcRendererEvent, changedPath: string) => cb(changedPath)
     ipcRenderer.on('file:external-change', listener)
     return () => ipcRenderer.removeListener('file:external-change', listener)
+  },
+
+  onWorkspaceTreeChanged: (cb) => {
+    const listener = () => cb()
+    ipcRenderer.on('workspace:tree-changed', listener)
+    return () => ipcRenderer.removeListener('workspace:tree-changed', listener)
   },
 
   onOpenFileFromOS: (cb) => {
@@ -84,6 +93,13 @@ const api: MdsrApi = {
     mode: ImageSaveMode,
     customFolder: string
   ) => ipcRenderer.invoke('asset:copy-file', docPath, sourcePath, mode, customFolder),
+
+  cleanupUnusedImages: (
+    docPath: string | null,
+    markdown: string,
+    mode: ImageSaveMode,
+    customFolder: string
+  ) => ipcRenderer.invoke('asset:cleanup-unused', docPath, markdown, mode, customFolder),
 
   listCustomThemes: () => ipcRenderer.invoke('theme:list-custom'),
   openThemesFolder: () => ipcRenderer.invoke('theme:open-folder'),

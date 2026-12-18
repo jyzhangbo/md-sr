@@ -50,3 +50,67 @@ export async function unwatchWindowFile(windowId: number): Promise<void> {
     await existing.watcher.close()
   }
 }
+
+interface WorkspaceWatcherEntry {
+  watcher: FSWatcher
+  key: string
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+const workspaceWatchers = new Map<number, WorkspaceWatcherEntry>()
+
+const WORKSPACE_IGNORE_RE = /(^|[\\/])(\.[^\\/]+|node_modules|__pycache__|[^\\/]+\.assets)([\\/]|$)/i
+
+export async function watchWorkspaceFolders(
+  windowId: number,
+  folders: string[],
+  onTreeChanged: () => void
+): Promise<void> {
+  const normalized = Array.from(
+    new Set(folders.map((f) => path.resolve(f)))
+  ).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+  const nextKey = normalized.map((f) => f.toLowerCase()).join('|')
+
+  const existing = workspaceWatchers.get(windowId)
+  if (existing && existing.key === nextKey) return
+
+  await unwatchWorkspaceFolders(windowId)
+  if (normalized.length === 0) return
+
+  const watcher = chokidar.watch(normalized, {
+    ignoreInitial: true,
+    depth: 8,
+    ignored: WORKSPACE_IGNORE_RE,
+    ignorePermissionErrors: true
+  })
+
+  const entry: WorkspaceWatcherEntry = {
+    watcher,
+    key: nextKey,
+    timer: null
+  }
+
+  const scheduleNotify = () => {
+    if (entry.timer) clearTimeout(entry.timer)
+    entry.timer = setTimeout(() => {
+      entry.timer = null
+      onTreeChanged()
+    }, 300)
+  }
+
+  watcher.on('add', scheduleNotify)
+  watcher.on('unlink', scheduleNotify)
+  watcher.on('addDir', scheduleNotify)
+  watcher.on('unlinkDir', scheduleNotify)
+
+  workspaceWatchers.set(windowId, entry)
+}
+
+export async function unwatchWorkspaceFolders(windowId: number): Promise<void> {
+  const existing = workspaceWatchers.get(windowId)
+  if (existing) {
+    if (existing.timer) clearTimeout(existing.timer)
+    workspaceWatchers.delete(windowId)
+    await existing.watcher.close()
+  }
+}

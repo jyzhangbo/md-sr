@@ -23,6 +23,25 @@ export const SettingsModal: React.FC = () => {
     }
   }
 
+  const handleCleanupUnusedImages = async () => {
+    const state = useAppStore.getState()
+    try {
+      const res = await window.mdsr.cleanupUnusedImages(
+        state.filePath,
+        state.markdown,
+        state.prefs.imageSaveMode,
+        state.prefs.imageCustomFolder
+      )
+      if (res.removedCount === 0) {
+        showToast('当前图片资源目录很干净，没有未引用的图片')
+      } else {
+        showToast(`已将 ${res.removedCount} 张未引用图片移至回收站`)
+      }
+    } catch (err) {
+      showToast(`清理失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   return (
     <div className="mdsr-modal-backdrop no-print" onClick={() => setOpen(false)}>
       <div className="mdsr-modal" onClick={(e) => e.stopPropagation()}>
@@ -141,6 +160,22 @@ export const SettingsModal: React.FC = () => {
                 />
               </div>
             )}
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">清理未引用图片</div>
+                <div className="mdsr-pref-desc">
+                  扫描当前文档对应图片目录，将未被任何文档引用的图片安全移至回收站
+                </div>
+              </div>
+              <button
+                type="button"
+                className="mdsr-secondary-btn"
+                onClick={() => void handleCleanupUnusedImages()}
+              >
+                <Trash2 size={13} /> 立即清理
+              </button>
+            </div>
           </section>
 
           <section className="mdsr-pref-section">

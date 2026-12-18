@@ -14,9 +14,12 @@ export type EditorFormatCommand =
   | 'italic'
   | 'underline'
   | 'strike'
+  | 'highlight'
   | 'code'
   | 'link'
   | 'blockquote'
+  | 'callout'
+  | 'toc'
   | 'bulletList'
   | 'orderedList'
   | 'taskList'
@@ -33,6 +36,7 @@ export interface WysiwygHandle {
   getEditor: () => Editor | null
   getMarkdownNow: () => string
   scrollToPos: (pos: number) => void
+  scrollToHeadingAnchor: (anchor: string) => boolean
   moveSection: (source: OutlineItem, target: OutlineItem, position: DropPosition) => boolean
   execCommand: (cmd: EditorFormatCommand) => void
   insertText: (text: string) => void

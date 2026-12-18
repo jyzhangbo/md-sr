@@ -1,7 +1,9 @@
-import { app } from 'electron'
+import { app, shell } from 'electron'
 import { promises as fs } from 'fs'
 import path from 'path'
-import type { ImageSaveMode, SaveImageResult } from '@shared/types'
+import type { CleanupImagesResult, ImageSaveMode, SaveImageResult } from '@shared/types'
+
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif'])
 
 function timestampName(ext: string): string {
   const now = new Date()
@@ -116,5 +118,104 @@ export async function copyImageToAssets(
   return {
     absolutePath: finalPath,
     relativePath: buildMarkdownPath(finalPath, baseDir)
+  }
+}
+
+/** 提取 Markdown 与内嵌 HTML 中引用的本地图片路径（归一化小写绝对路径） */
+function extractReferencedImagePaths(markdown: string, baseDir: string | null): Set<string> {
+  const refs = new Set<string>()
+  const addRef = (raw: string) => {
+    const cleaned = raw.trim().replace(/^<|>$/g, '').split(/\s+/)[0]
+    if (!cleaned || /^(https?:|data:|blob:)/i.test(cleaned)) return
+    let decoded = cleaned
+    try {
+      decoded = decodeURIComponent(cleaned)
+    } catch {
+      // keep raw
+    }
+    const resolved = path.isAbsolute(decoded)
+      ? path.resolve(decoded)
+      : baseDir
+        ? path.resolve(baseDir, decoded)
+        : path.resolve(decoded)
+    refs.add(resolved.toLowerCase())
+  }
+
+  // Markdown 图片 ![alt](path "title")
+  const mdImgRe = /!\[[^\]]*\]\(([^)]+)\)/g
+  let m: RegExpExecArray | null
+  while ((m = mdImgRe.exec(markdown)) !== null) {
+    addRef(m[1])
+  }
+
+  // HTML <img src="...">
+  const htmlImgRe = /<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi
+  while ((m = htmlImgRe.exec(markdown)) !== null) {
+    addRef(m[1])
+  }
+
+  return refs
+}
+
+export async function cleanupUnusedImages(
+  docPath: string | null,
+  markdown: string,
+  mode: ImageSaveMode,
+  customFolder: string
+): Promise<CleanupImagesResult> {
+  const { targetDir, baseDir } = resolveTargetFolder(docPath, mode, customFolder)
+  const removedFiles: string[] = []
+
+  let entries
+  try {
+    entries = await fs.readdir(targetDir, { withFileTypes: true })
+  } catch {
+    return { removedCount: 0, removedFiles: [], targetDir }
+  }
+
+  const referenced = extractReferencedImagePaths(markdown, baseDir)
+  // 若使用共享 ./assets/ 目录，额外扫描同目录下其他 .md 文档引用，避免误删同目录其他文档的图片
+  if (baseDir && mode === 'assets') {
+    try {
+      const siblings = await fs.readdir(baseDir, { withFileTypes: true })
+      for (const s of siblings) {
+        if (!s.isFile() || !/\.(md|markdown|mdown|mkd|mkdn|txt)$/i.test(s.name)) continue
+        const siblingPath = path.join(baseDir, s.name)
+        if (docPath && path.resolve(siblingPath).toLowerCase() === path.resolve(docPath).toLowerCase()) {
+          continue
+        }
+        try {
+          const text = await fs.readFile(siblingPath, 'utf-8')
+          for (const ref of extractReferencedImagePaths(text, baseDir)) {
+            referenced.add(ref)
+          }
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    const ext = path.extname(entry.name).toLowerCase()
+    if (!IMAGE_EXTENSIONS.has(ext)) continue
+    const fullPath = path.resolve(targetDir, entry.name)
+    if (referenced.has(fullPath.toLowerCase())) continue
+
+    try {
+      await shell.trashItem(fullPath)
+      removedFiles.push(entry.name)
+    } catch {
+      // ignore failed trash
+    }
+  }
+
+  return {
+    removedCount: removedFiles.length,
+    removedFiles,
+    targetDir
   }
 }

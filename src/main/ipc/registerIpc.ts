@@ -17,11 +17,21 @@ import {
   readDirectoryTree,
   readDocument,
   renameFileOrFolder,
+  searchInWorkspaces,
   trashFileOrFolder,
   writeDocument
 } from '../services/fileService'
-import { markSelfWrite, unwatchWindowFile, watchWindowFile } from '../services/fileWatcher'
-import { copyImageToAssets, saveImageFromBase64 } from '../services/assetService'
+import {
+  markSelfWrite,
+  unwatchWindowFile,
+  watchWindowFile,
+  watchWorkspaceFolders
+} from '../services/fileWatcher'
+import {
+  cleanupUnusedImages,
+  copyImageToAssets,
+  saveImageFromBase64
+} from '../services/assetService'
 import { listCustomThemes, openThemesFolder } from '../services/themeService'
 import { exportWindowToPdf } from '../services/pdfService'
 
@@ -186,6 +196,13 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
     return pastePathsIntoDirectory(sources, targetDir)
   })
 
+  ipcMain.handle(
+    'file:search-workspaces',
+    async (_event, folders: string[], query: string, caseSensitive = false) => {
+      return searchInWorkspaces(folders, query, caseSensitive)
+    }
+  )
+
   ipcMain.handle('file:show-in-explorer', async (_event, targetPath: string) => {
     shell.showItemInFolder(targetPath)
   })
@@ -229,6 +246,16 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
     await unwatchWindowFile(win.id)
   })
 
+  ipcMain.handle('workspace:watch', async (event, folders: string[]) => {
+    const win = getSenderWindow(event)
+    if (!win) return
+    await watchWorkspaceFolders(win.id, folders, () => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('workspace:tree-changed')
+      }
+    })
+  })
+
   // Image assets
   ipcMain.handle(
     'asset:save-buffer',
@@ -254,6 +281,19 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
       customFolder: string
     ) => {
       return copyImageToAssets(docPath, sourcePath, mode, customFolder)
+    }
+  )
+
+  ipcMain.handle(
+    'asset:cleanup-unused',
+    async (
+      _event,
+      docPath: string | null,
+      markdown: string,
+      mode: ImageSaveMode,
+      customFolder: string
+    ) => {
+      return cleanupUnusedImages(docPath, markdown, mode, customFolder)
     }
   )
 

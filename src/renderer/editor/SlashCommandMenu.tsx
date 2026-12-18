@@ -10,10 +10,13 @@ import {
   Heading2,
   Heading3,
   Heading4,
+  Highlighter,
+  Info,
   Italic,
   Link2,
   List,
   ListOrdered,
+  ListTree,
   Minus,
   Pilcrow,
   Quote,
@@ -61,6 +64,12 @@ function renderSlashIcon(name: SlashIconName): React.ReactNode {
       return <ListOrdered {...props} />
     case 'quote':
       return <Quote {...props} />
+    case 'callout':
+      return <Info {...props} />
+    case 'toc':
+      return <ListTree {...props} />
+    case 'highlight':
+      return <Highlighter {...props} />
     case 'hr':
       return <Minus {...props} />
     case 'paragraph':

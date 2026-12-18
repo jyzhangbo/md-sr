@@ -130,6 +130,63 @@ describe('Markdown <-> TipTap JSON round-trip converter', () => {
     const output = docToMarkdown(doc)
     expect(output.trim()).toBe('![架构图](./assets/arch-2026.png)')
   })
+
+  it('preserves YAML frontmatter, callouts, highlights, footnotes, TOC and sized images', () => {
+    const input = [
+      '---',
+      'title: 测试文档',
+      'author: MD-SR',
+      '---',
+      '',
+      '[TOC]',
+      '',
+      '这里有 ==重点高亮== 以及脚注引用[^1]。',
+      '',
+      '> [!WARNING] 注意事项',
+      '> 请先备份数据再执行脚本。',
+      '',
+      '<img src="./assets/demo.png" alt="示例" width="50%" />',
+      '',
+      '[^1]: 这是脚注说明内容。'
+    ].join('\n')
+
+    const doc = markdownToDoc(input)
+    expect(doc.content?.[0]?.type).toBe('frontmatterBlock')
+    expect(doc.content?.[0]?.attrs?.raw).toContain('title: 测试文档')
+    expect(doc.content?.[1]?.type).toBe('tocBlock')
+
+    const para = doc.content?.[2]
+    expect(
+      para?.content?.some(
+        (n) => n.text === '重点高亮' && n.marks?.some((m) => m.type === 'highlight')
+      )
+    ).toBe(true)
+    expect(
+      para?.content?.some((n) => n.type === 'footnoteRef' && n.attrs?.identifier === '1')
+    ).toBe(true)
+
+    const callout = doc.content?.[3]
+    expect(callout?.type).toBe('calloutBlock')
+    expect(callout?.attrs?.calloutType).toBe('warning')
+    expect(callout?.attrs?.title).toBe('注意事项')
+
+    const imgPara = doc.content?.[4]
+    expect(imgPara?.content?.[0]?.type).toBe('image')
+    expect(imgPara?.content?.[0]?.attrs?.width).toBe('50%')
+
+    const fnDef = doc.content?.[5]
+    expect(fnDef?.type).toBe('footnoteDef')
+    expect(fnDef?.attrs?.identifier).toBe('1')
+
+    const output = docToMarkdown(doc)
+    expect(output).toContain('---\ntitle: 测试文档\nauthor: MD-SR\n---')
+    expect(output).toContain('[TOC]')
+    expect(output).toContain('==重点高亮==')
+    expect(output).toContain('[^1]')
+    expect(output).toContain('[!WARNING] 注意事项')
+    expect(output).toContain('width="50%"')
+    expect(output).toContain('[^1]: 这是脚注说明内容。')
+  })
 })
 
 describe('computeDocumentStats', () => {

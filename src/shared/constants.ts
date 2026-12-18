@@ -18,7 +18,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   recentFolders: [],
   workspaceFolders: [],
   lastWorkspaceFolder: null,
-  lastOpenFile: null
+  lastOpenFile: null,
+  lastOpenTabs: []
 }
 
 export const BUILTIN_THEMES: ThemeInfo[] = [

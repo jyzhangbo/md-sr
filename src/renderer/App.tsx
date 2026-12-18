@@ -4,6 +4,8 @@ import type { OutlineItem } from '@shared/types'
 import { useAppStore } from './stores/appStore'
 import { TitleBar } from './components/TitleBar'
 import { Sidebar } from './components/Sidebar'
+import { TabBar } from './components/TabBar'
+import { QuickOpenModal } from './components/QuickOpenModal'
 import { StatusBar } from './components/StatusBar'
 import { FindBar } from './components/FindBar'
 import { SettingsModal } from './components/SettingsModal'
@@ -38,6 +40,35 @@ function isPathInsideDir(filePath: string, dirPath: string): boolean {
   return f === d || f.startsWith(`${d}/`)
 }
 
+function resolveRelativeLocalPath(currentDocPath: string | null, rawHref: string): string | null {
+  let decoded = rawHref.trim()
+  try {
+    decoded = decodeURIComponent(decoded)
+  } catch {
+    // keep raw
+  }
+  if (!decoded) return null
+  // 已是 Windows 盘符绝对路径
+  if (/^[a-zA-Z]:[\\/]/.test(decoded)) {
+    return decoded.replace(/\//g, '\\')
+  }
+  const baseDir = currentDocPath ? getParentDir(currentDocPath) : null
+  if (!baseDir) return null
+
+  const normalizedBase = baseDir.replace(/\\/g, '/').replace(/\/+$/, '')
+  const segments = normalizedBase.split('/')
+  const relParts = decoded.replace(/\\/g, '/').split('/')
+  for (const part of relParts) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (segments.length > 1) segments.pop()
+    } else {
+      segments.push(part)
+    }
+  }
+  return segments.join('\\')
+}
+
 export const App: React.FC = () => {
   const filePath = useAppStore((s) => s.filePath)
   const fileName = useAppStore((s) => s.fileName)
@@ -56,14 +87,20 @@ export const App: React.FC = () => {
   const setIsMaximized = useAppStore((s) => s.setIsMaximized)
   const setMode = useAppStore((s) => s.setMode)
   const setFindOpen = useAppStore((s) => s.setFindOpen)
+  const setQuickOpenOpen = useAppStore((s) => s.setQuickOpenOpen)
+  const setSidebarTab = useAppStore((s) => s.setSidebarTab)
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen)
   const setPdfDialogOpen = useAppStore((s) => s.setPdfDialogOpen)
   const setPrintingState = useAppStore((s) => s.setPrintingState)
   const showToast = useAppStore((s) => s.showToast)
-  const loadDocument = useAppStore((s) => s.loadDocument)
+  const openInTab = useAppStore((s) => s.openInTab)
+  const createNewTab = useAppStore((s) => s.createNewTab)
+  const switchTab = useAppStore((s) => s.switchTab)
+  const closeTab = useAppStore((s) => s.closeTab)
   const updateMarkdownFromEditor = useAppStore((s) => s.updateMarkdownFromEditor)
   const markSaved = useAppStore((s) => s.markSaved)
   const setExternalChanged = useAppStore((s) => s.setExternalChanged)
+  const workspaces = useAppStore((s) => s.workspaces)
   const setWorkspaces = useAppStore((s) => s.setWorkspaces)
   const upsertWorkspace = useAppStore((s) => s.upsertWorkspace)
   const removeWorkspace = useAppStore((s) => s.removeWorkspace)
@@ -213,58 +250,206 @@ export const App: React.FC = () => {
     return true
   }, [saveCurrentDocument])
 
-  const openDocumentByPath = useCallback(
-    async (targetPath: string, skipConfirm = false) => {
-      if (!skipConfirm) {
-        const ok = await confirmBeforeDiscard()
-        if (!ok) return
+  const persistTabsMeta = useCallback(() => {
+    const s = useAppStore.getState()
+    const tabPaths = s.tabs.map((t) => t.filePath).filter((p): p is string => Boolean(p))
+    void patchPrefs({
+      lastOpenTabs: tabPaths,
+      lastOpenFile: s.filePath
+    })
+  }, [patchPrefs])
+
+  const restoreScrollTop = useCallback((scrollTop: number) => {
+    requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = scrollTop
       }
+    })
+  }, [])
+
+  const syncWatcherForPath = useCallback((targetPath: string | null) => {
+    if (targetPath) {
+      void window.mdsr.watchFile(targetPath)
+    } else {
+      void window.mdsr.unwatchFile()
+    }
+  }, [])
+
+  const openDocumentByPath = useCallback(
+    async (targetPath: string, forceReload = false) => {
+      const state = useAppStore.getState()
+      const targetKey = normalizePathForCompare(targetPath)
+      const existing = state.tabs.find(
+        (t) => t.filePath && normalizePathForCompare(t.filePath) === targetKey
+      )
+
+      if (existing && !forceReload) {
+        const switched = switchTab(
+          existing.id,
+          getLatestMarkdown(),
+          scrollContainerRef.current?.scrollTop ?? 0
+        )
+        if (switched) {
+          syncWatcherForPath(switched.filePath)
+          restoreScrollTop(switched.scrollTop)
+          persistTabsMeta()
+        }
+        return
+      }
+
       try {
         const doc = await window.mdsr.readFile(targetPath)
-        loadDocument({
+        const opened = openInTab({
           filePath: doc.filePath,
           name: doc.name,
           content: doc.content,
-          isUntitled: false
+          currentMarkdown: getLatestMarkdown(),
+          currentScrollTop: scrollContainerRef.current?.scrollTop ?? 0,
+          forceReload
         })
-        void window.mdsr.watchFile(doc.filePath)
-        await patchPrefs({ lastOpenFile: doc.filePath })
+        syncWatcherForPath(opened.filePath)
+        restoreScrollTop(opened.scrollTop)
+        persistTabsMeta()
         await ensureFileDirInWorkspaces(doc.filePath)
       } catch (err) {
         showToast(`打开文件失败：${err instanceof Error ? err.message : String(err)}`)
       }
     },
-    [confirmBeforeDiscard, ensureFileDirInWorkspaces, loadDocument, patchPrefs, showToast]
+    [
+      ensureFileDirInWorkspaces,
+      getLatestMarkdown,
+      openInTab,
+      persistTabsMeta,
+      restoreScrollTop,
+      showToast,
+      switchTab,
+      syncWatcherForPath
+    ]
   )
 
   const handleNewFile = useCallback(async () => {
-    const ok = await confirmBeforeDiscard()
-    if (!ok) return
-    void window.mdsr.unwatchFile()
-    loadDocument({
-      filePath: null,
-      name: '未命名.md',
-      content: '',
-      isUntitled: true
-    })
-    void patchPrefs({ lastOpenFile: null })
-  }, [confirmBeforeDiscard, loadDocument, patchPrefs])
+    createNewTab(getLatestMarkdown(), scrollContainerRef.current?.scrollTop ?? 0)
+    syncWatcherForPath(null)
+    restoreScrollTop(0)
+    persistTabsMeta()
+  }, [createNewTab, getLatestMarkdown, persistTabsMeta, restoreScrollTop, syncWatcherForPath])
+
+  const handleSelectTab = useCallback(
+    (tabId: string) => {
+      const switched = switchTab(
+        tabId,
+        getLatestMarkdown(),
+        scrollContainerRef.current?.scrollTop ?? 0
+      )
+      if (!switched) return
+      syncWatcherForPath(switched.filePath)
+      restoreScrollTop(switched.scrollTop)
+      persistTabsMeta()
+    },
+    [getLatestMarkdown, persistTabsMeta, restoreScrollTop, switchTab, syncWatcherForPath]
+  )
+
+  const handleCloseTab = useCallback(
+    async (tabId: string) => {
+      const state = useAppStore.getState()
+      const target = state.tabs.find((t) => t.id === tabId)
+      if (!target) return
+
+      if (target.isDirty) {
+        if (tabId !== state.activeTabId) {
+          handleSelectTab(tabId)
+        }
+        const ok = await confirmBeforeDiscard()
+        if (!ok) return
+      }
+
+      const nextActive = closeTab(tabId)
+      syncWatcherForPath(nextActive.filePath)
+      restoreScrollTop(nextActive.scrollTop)
+      persistTabsMeta()
+    },
+    [
+      closeTab,
+      confirmBeforeDiscard,
+      handleSelectTab,
+      persistTabsMeta,
+      restoreScrollTop,
+      syncWatcherForPath
+    ]
+  )
+
+  const confirmAllTabsBeforeWindowClose = useCallback(async (): Promise<boolean> => {
+    const dirtyIds = useAppStore
+      .getState()
+      .tabs.filter((t) => t.isDirty)
+      .map((t) => t.id)
+
+    for (const id of dirtyIds) {
+      const cur = useAppStore.getState()
+      if (cur.activeTabId !== id) {
+        handleSelectTab(id)
+      }
+      const ok = await confirmBeforeDiscard()
+      if (!ok) return false
+    }
+    return true
+  }, [confirmBeforeDiscard, handleSelectTab])
 
   const handleOpenFileDialog = useCallback(async () => {
-    const ok = await confirmBeforeDiscard()
-    if (!ok) return
     const doc = await window.mdsr.openFileDialog()
     if (!doc) return
-    loadDocument({
+    const opened = openInTab({
       filePath: doc.filePath,
       name: doc.name,
       content: doc.content,
-      isUntitled: false
+      currentMarkdown: getLatestMarkdown(),
+      currentScrollTop: scrollContainerRef.current?.scrollTop ?? 0
     })
-    void window.mdsr.watchFile(doc.filePath)
-    await patchPrefs({ lastOpenFile: doc.filePath })
+    syncWatcherForPath(opened.filePath)
+    restoreScrollTop(opened.scrollTop)
+    persistTabsMeta()
     await ensureFileDirInWorkspaces(doc.filePath)
-  }, [confirmBeforeDiscard, ensureFileDirInWorkspaces, loadDocument, patchPrefs])
+  }, [
+    ensureFileDirInWorkspaces,
+    getLatestMarkdown,
+    openInTab,
+    persistTabsMeta,
+    restoreScrollTop,
+    syncWatcherForPath
+  ])
+
+  const handleOpenLocalLink = useCallback(
+    async (relativeHref: string, anchor?: string) => {
+      const currentPath = useAppStore.getState().filePath
+      const resolved = resolveRelativeLocalPath(currentPath, relativeHref)
+      if (!resolved) {
+        showToast(`无法解析相对路径：${relativeHref}`)
+        return
+      }
+      const targetPath = isMarkdownPath(resolved) ? resolved : `${resolved}.md`
+      await openDocumentByPath(targetPath)
+      if (anchor) {
+        setTimeout(() => {
+          wysiwygRef.current?.scrollToHeadingAnchor(anchor)
+        }, 80)
+      }
+    },
+    [openDocumentByPath, showToast]
+  )
+
+  const handleOpenSearchMatch = useCallback(
+    async (targetPath: string, query: string, caseSensitive: boolean) => {
+      await openDocumentByPath(targetPath)
+      setTimeout(() => {
+        if (useAppStore.getState().mode === 'wysiwyg') {
+          wysiwygRef.current?.searchUpdate(query, caseSensitive, false)
+        } else {
+          sourceRef.current?.searchUpdate(query, caseSensitive, false)
+        }
+      }, 90)
+    },
+    [openDocumentByPath]
+  )
 
   const handleOpenFolderDialog = useCallback(async () => {
     const folder = await window.mdsr.openFolderDialog()
@@ -335,36 +520,60 @@ export const App: React.FC = () => {
         }
       }
 
+      // 恢复上次打开的多标签页（若为空则回退恢复 lastOpenFile）
+      const tabsToRestore =
+        loadedPrefs.lastOpenTabs.length > 0
+          ? loadedPrefs.lastOpenTabs
+          : loadedPrefs.lastOpenFile
+            ? [loadedPrefs.lastOpenFile]
+            : []
+
+      const restoredValidPaths: string[] = []
+      for (const tabPath of tabsToRestore) {
+        if (!mounted) break
+        try {
+          const doc = await window.mdsr.readFile(tabPath)
+          if (!mounted) break
+          openInTab({
+            filePath: doc.filePath,
+            name: doc.name,
+            content: doc.content
+          })
+          restoredValidPaths.push(doc.filePath)
+        } catch {
+          // 跳过已删除的历史标签
+        }
+      }
+
       if (launchFile) {
         await openDocumentByPath(launchFile, true)
-      } else if (loadedPrefs.lastOpenFile) {
-        try {
-          const doc = await window.mdsr.readFile(loadedPrefs.lastOpenFile)
-          if (mounted) {
-            loadDocument({
-              filePath: doc.filePath,
-              name: doc.name,
-              content: doc.content,
-              isUntitled: false
-            })
-            void window.mdsr.watchFile(doc.filePath)
-            await ensureFileDirInWorkspaces(doc.filePath)
-          }
-        } catch {
-          // 文件可能已被移除，静默回退到默认页面
-          void patchPrefs({ lastOpenFile: null })
+      } else if (loadedPrefs.lastOpenFile && restoredValidPaths.length > 0) {
+        const lastKey = normalizePathForCompare(loadedPrefs.lastOpenFile)
+        const targetTab = useAppStore
+          .getState()
+          .tabs.find((t) => t.filePath && normalizePathForCompare(t.filePath) === lastKey)
+        if (targetTab) {
+          switchTab(targetTab.id)
+          syncWatcherForPath(targetTab.filePath)
         }
+      } else if (restoredValidPaths.length > 0) {
+        syncWatcherForPath(useAppStore.getState().filePath)
+      }
+
+      if (mounted && restoredValidPaths.length !== tabsToRestore.length) {
+        persistTabsMeta()
       }
     }
     void init()
 
     const unsubWin = window.mdsr.onWindowStateChange((v) => setIsMaximized(v))
     const unsubThemes = window.mdsr.onThemesUpdated(() => void refreshCustomThemes())
+    const unsubWsTree = window.mdsr.onWorkspaceTreeChanged(() => void refreshWorkspace())
     const unsubExtChange = window.mdsr.onExternalFileChange(() => {
       setExternalChanged(true)
     })
     const unsubClose = window.mdsr.onRequestClose(async () => {
-      const ok = await confirmBeforeDiscard()
+      const ok = await confirmAllTabsBeforeWindowClose()
       if (ok) {
         await window.mdsr.forceClose()
       }
@@ -374,21 +583,31 @@ export const App: React.FC = () => {
       mounted = false
       unsubWin()
       unsubThemes()
+      unsubWsTree()
       unsubExtChange()
       unsubClose()
     }
   }, [
-    confirmBeforeDiscard,
-    ensureFileDirInWorkspaces,
-    loadDocument,
+    confirmAllTabsBeforeWindowClose,
     openDocumentByPath,
+    openInTab,
     patchPrefs,
+    persistTabsMeta,
     refreshCustomThemes,
+    refreshWorkspace,
     setExternalChanged,
     setIsMaximized,
     setPrefs,
-    setWorkspaces
+    setWorkspaces,
+    switchTab,
+    syncWatcherForPath
   ])
+
+  // 当工作区目录列表变化时，同步主进程实时目录监听
+  useEffect(() => {
+    const folders = workspaces.map((w) => w.path)
+    void window.mdsr.watchWorkspaces(folders)
+  }, [workspaces])
 
   // Sync window title
   useEffect(() => {
@@ -487,6 +706,24 @@ export const App: React.FC = () => {
       } else if (key === 'f' && !e.shiftKey) {
         e.preventDefault()
         setFindOpen(true, false)
+      } else if (key === 'f' && e.shiftKey) {
+        e.preventDefault()
+        setSidebarTab('search')
+      } else if (key === 'p' && !e.shiftKey) {
+        e.preventDefault()
+        setQuickOpenOpen(true)
+      } else if (key === 'w' && !e.shiftKey) {
+        e.preventDefault()
+        void handleCloseTab(useAppStore.getState().activeTabId)
+      } else if (e.key === 'Tab') {
+        e.preventDefault()
+        const s = useAppStore.getState()
+        if (s.tabs.length > 1) {
+          const idx = s.tabs.findIndex((t) => t.id === s.activeTabId)
+          const delta = e.shiftKey ? -1 : 1
+          const next = s.tabs[(idx + delta + s.tabs.length) % s.tabs.length]
+          if (next) handleSelectTab(next.id)
+        }
       } else if (key === 'h' && !e.shiftKey) {
         e.preventDefault()
         setFindOpen(true, true)
@@ -528,15 +765,19 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
+    handleCloseTab,
     handleNewFile,
     handleOpenFileDialog,
     handleOpenFolderDialog,
+    handleSelectTab,
     handleToggleSourceMode,
     patchPrefs,
     saveCurrentDocument,
     setFindOpen,
     setPdfDialogOpen,
+    setQuickOpenOpen,
     setSettingsOpen,
+    setSidebarTab,
     showToast
   ])
 
@@ -724,6 +965,7 @@ export const App: React.FC = () => {
         <Sidebar
           onNewFile={() => void handleNewFile()}
           onOpenFilePath={(p) => void openDocumentByPath(p)}
+          onOpenSearchMatch={(p, q, cs) => void handleOpenSearchMatch(p, q, cs)}
           onOpenFolder={() => void handleOpenFolderDialog()}
           onRefreshFolder={(folder) => void refreshWorkspace(folder)}
           onRemoveFolder={(folder) => void removeWorkspaceFolder(folder)}
@@ -736,13 +978,18 @@ export const App: React.FC = () => {
           className="mdsr-main-pane"
           onContextMenu={(e) => {
             const target = e.target as HTMLElement | null
-            if (target?.closest('.mdsr-findbar, .mdsr-link-dialog, .mdsr-slash-menu')) {
+            if (target?.closest('.mdsr-findbar, .mdsr-link-dialog, .mdsr-slash-menu, .mdsr-tabbar')) {
               return
             }
             e.preventDefault()
             setEditorCtxMenu({ x: e.clientX, y: e.clientY })
           }}
         >
+          <TabBar
+            onSelectTab={handleSelectTab}
+            onCloseTab={(id) => void handleCloseTab(id)}
+            onNewTab={() => void handleNewFile()}
+          />
           {externalChanged && filePath && (
             <div className="mdsr-external-banner no-print">
               <span>当前文档在外部发生了修改，是否重新加载磁盘上的最新内容？</span>
@@ -780,6 +1027,7 @@ export const App: React.FC = () => {
                   ref={wysiwygRef}
                   scrollContainerRef={scrollContainerRef}
                   onRequestMarkdownSync={updateMarkdownFromEditor}
+                  onOpenLocalLink={(href, anchor) => void handleOpenLocalLink(href, anchor)}
                 />
               </div>
             </div>
@@ -797,6 +1045,7 @@ export const App: React.FC = () => {
 
       <SettingsModal />
       <PdfExportModal onConfirmExport={handleExportPdf} />
+      <QuickOpenModal onSelectFile={(p) => void openDocumentByPath(p)} />
       <EditorContextMenu
         menu={editorCtxMenu}
         onClose={() => setEditorCtxMenu(null)}

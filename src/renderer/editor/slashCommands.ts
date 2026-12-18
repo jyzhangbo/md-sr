@@ -14,6 +14,9 @@ export type SlashIconName =
   | 'bullet'
   | 'ordered'
   | 'quote'
+  | 'callout'
+  | 'toc'
+  | 'highlight'
   | 'hr'
   | 'paragraph'
   | 'bold'
@@ -164,6 +167,36 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     icon: 'quote',
     kind: 'format',
     command: 'blockquote'
+  },
+  {
+    id: 'callout',
+    label: '提示框',
+    initials: 'tsk',
+    altInitials: ['callout', 'alert', 'note'],
+    description: '插入语义提示框 (> [!NOTE])',
+    icon: 'callout',
+    kind: 'format',
+    command: 'callout'
+  },
+  {
+    id: 'toc',
+    label: '目录 TOC',
+    initials: 'ml',
+    altInitials: ['toc', 'mulu'],
+    description: '插入实时联动文档目录 ([TOC])',
+    icon: 'toc',
+    kind: 'format',
+    command: 'toc'
+  },
+  {
+    id: 'highlight',
+    label: '高亮文本',
+    initials: 'gl',
+    altInitials: ['mark', 'highlight'],
+    description: '切换文字高亮标记 (==)',
+    icon: 'highlight',
+    kind: 'format',
+    command: 'highlight'
   },
   {
     id: 'horizontal-rule',

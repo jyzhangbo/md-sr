@@ -23,6 +23,12 @@ import { EnhancedCodeBlock } from './extensions/CodeBlockExtension'
 import { MathBlock, MathInline } from './extensions/MathExtensions'
 import { MermaidBlock } from './extensions/MermaidExtension'
 import { LocalAwareImage } from './extensions/ImageExtension'
+import { HighlightMark } from './extensions/HighlightMark'
+import { CalloutBlock } from './extensions/CalloutExtension'
+import { FrontmatterBlock } from './extensions/FrontmatterExtension'
+import { FootnoteDef, FootnoteRef } from './extensions/FootnoteExtensions'
+import { TocBlock } from './extensions/TocExtension'
+import { TextBubbleMenu } from './TextBubbleMenu'
 import {
   AlignedTableCell,
   AlignedTableHeader,
@@ -43,6 +49,22 @@ import { SlashCommandMenu } from './SlashCommandMenu'
 interface WysiwygEditorProps {
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
   onRequestMarkdownSync: (md: string) => void
+  onOpenLocalLink?: (relativeHref: string, anchor?: string) => void
+}
+
+function normalizeAnchorSlug(raw: string): string {
+  let decoded = raw.replace(/^#/, '').trim()
+  try {
+    decoded = decodeURIComponent(decoded)
+  } catch {
+    // keep raw
+  }
+  return decoded
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/[^\p{L}\p{N}-]/gu, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -55,7 +77,7 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
-  ({ scrollContainerRef, onRequestMarkdownSync }, ref) => {
+  ({ scrollContainerRef, onRequestMarkdownSync, onOpenLocalLink }, ref) => {
     const docLoadToken = useAppStore((s) => s.docLoadToken)
     const focusMode = useAppStore((s) => s.prefs.focusMode)
     const typewriterMode = useAppStore((s) => s.prefs.typewriterMode)
@@ -91,6 +113,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
     const execSlashRef = useRef<(item: SlashCommandItem, from: number, to: number) => void>(
       () => {}
     )
+    const scrollToHeadingAnchorRef = useRef<(anchor: string) => boolean>(() => false)
     const isProgrammaticLoad = useRef(false)
     const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const hostRef = useRef<HTMLDivElement>(null)
@@ -159,9 +182,15 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
         MathInline,
         MathBlock,
         MermaidBlock,
+        CalloutBlock,
+        FrontmatterBlock,
+        FootnoteRef,
+        FootnoteDef,
+        TocBlock,
         LocalAwareImage.configure({
           allowBase64: true
         }),
+        HighlightMark,
         Table.configure({
           resizable: true,
           cellMinWidth: 60,
@@ -253,10 +282,19 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
           const target = event.target as HTMLElement | null
           const linkEl = target?.closest('a')
           if (linkEl && (event.ctrlKey || event.metaKey)) {
-            const href = linkEl.getAttribute('href')
+            const href = linkEl.getAttribute('href')?.trim()
             if (href) {
               event.preventDefault()
-              void window.mdsr.openExternalUrl(href)
+              if (href.startsWith('#')) {
+                scrollToHeadingAnchorRef.current(href)
+              } else if (/^(https?:|mailto:|tel:)/i.test(href)) {
+                void window.mdsr.openExternalUrl(href)
+              } else {
+                const hashIdx = href.indexOf('#')
+                const filePart = hashIdx >= 0 ? href.slice(0, hashIdx) : href
+                const anchorPart = hashIdx >= 0 ? href.slice(hashIdx + 1) : undefined
+                onOpenLocalLink?.(filePart, anchorPart)
+              }
               return true
             }
           }
@@ -442,6 +480,27 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
       [editor, scrollContainerRef]
     )
 
+    const scrollToHeadingAnchor = useCallback(
+      (anchor: string): boolean => {
+        if (!editor) return false
+        const sections = extractOutlineSections(editor.state.doc)
+        const rawTarget = anchor.replace(/^#/, '').trim().toLowerCase()
+        const slugTarget = normalizeAnchorSlug(anchor)
+        const matched =
+          sections.find((s) => s.text.trim().toLowerCase() === rawTarget) ||
+          sections.find((s) => normalizeAnchorSlug(s.text) === slugTarget) ||
+          sections.find((s) => normalizeAnchorSlug(s.text).includes(slugTarget))
+        if (!matched) {
+          showToast(`未找到对应标题：#${anchor.replace(/^#/, '')}`)
+          return false
+        }
+        scrollToDocPos(matched.pos)
+        return true
+      },
+      [editor, scrollToDocPos, showToast]
+    )
+    scrollToHeadingAnchorRef.current = scrollToHeadingAnchor
+
     const runFormatCommand = useCallback(
       (cmd: EditorFormatCommand) => {
         if (!editor) return
@@ -480,6 +539,9 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
           case 'strike':
             chain.toggleStrike().run()
             break
+          case 'highlight':
+            chain.toggleHighlight().run()
+            break
           case 'code':
             chain.toggleCode().run()
             break
@@ -490,6 +552,18 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
           }
           case 'blockquote':
             chain.toggleBlockquote().run()
+            break
+          case 'callout':
+            chain
+              .insertContent({
+                type: 'calloutBlock',
+                attrs: { calloutType: 'note', title: '' },
+                content: [{ type: 'paragraph', content: [{ type: 'text', text: '在此输入提示内容...' }] }]
+              })
+              .run()
+            break
+          case 'toc':
+            chain.insertContent({ type: 'tocBlock' }).run()
             break
           case 'bulletList':
             chain.toggleBulletList().run()
@@ -565,6 +639,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
           return docToMarkdown(editor.getJSON())
         },
         scrollToPos: scrollToDocPos,
+        scrollToHeadingAnchor,
         moveSection: (source, target, position) => {
           if (!editor) return false
           const tr = editor.state.tr
@@ -775,6 +850,8 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
         )}
 
         <EditorContent editor={editor} />
+
+        <TextBubbleMenu editor={editor} onExecCommand={runFormatCommand} />
 
         <SlashCommandMenu
           open={slashMenu.open}

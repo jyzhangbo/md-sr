@@ -4,7 +4,7 @@ import path from 'path'
 import { pathToFileURL } from 'url'
 import { registerIpcHandlers } from './ipc/registerIpc'
 import { isMarkdownFile } from './services/fileService'
-import { unwatchWindowFile } from './services/fileWatcher'
+import { unwatchWindowFile, unwatchWorkspaceFolders } from './services/fileWatcher'
 import { closeThemesWatcher, ensureThemesDir, watchThemesDir } from './services/themeService'
 
 protocol.registerSchemesAsPrivileged([
@@ -85,6 +85,7 @@ function createWindow(filePath?: string): BrowserWindow {
     windowLaunchFiles.delete(win.id)
     forceCloseAllowed.delete(win.id)
     void unwatchWindowFile(win.id)
+    void unwatchWorkspaceFolders(win.id)
   })
 
   win.webContents.setWindowOpenHandler(({ url }) => {

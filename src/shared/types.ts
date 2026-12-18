@@ -11,8 +11,39 @@ export interface WorkspaceRoot {
 }
 
 export type ImageSaveMode = 'assets' | 'filename-assets' | 'custom'
-export type SidebarTab = 'files' | 'outline'
+export type SidebarTab = 'files' | 'outline' | 'search'
 export type EditorMode = 'wysiwyg' | 'source'
+
+export interface DocumentTab {
+  id: string
+  filePath: string | null
+  fileName: string
+  markdown: string
+  isDirty: boolean
+  isUntitled: boolean
+  externalChanged: boolean
+  lastSavedAt: number | null
+  scrollTop: number
+}
+
+export interface WorkspaceSearchMatch {
+  line: number
+  text: string
+  matchStart: number
+  matchEnd: number
+}
+
+export interface WorkspaceSearchFileResult {
+  filePath: string
+  fileName: string
+  matches: WorkspaceSearchMatch[]
+}
+
+export interface CleanupImagesResult {
+  removedCount: number
+  removedFiles: string[]
+  targetDir: string
+}
 
 export interface AppPreferences {
   theme: string
@@ -33,6 +64,7 @@ export interface AppPreferences {
   workspaceFolders: string[]
   lastWorkspaceFolder: string | null
   lastOpenFile: string | null
+  lastOpenTabs: string[]
 }
 
 export interface ThemeInfo {
@@ -103,6 +135,11 @@ export interface MdsrApi {
   deletePath: (targetPath: string) => Promise<void>
   copyPathToClipboard: (targetPath: string) => Promise<void>
   pasteFilesToDir: (targetDir: string) => Promise<PasteFilesResult>
+  searchWorkspaces: (
+    folders: string[],
+    query: string,
+    caseSensitive?: boolean
+  ) => Promise<WorkspaceSearchFileResult[]>
   showInExplorer: (targetPath: string) => Promise<void>
   openExternalUrl: (url: string) => Promise<void>
   confirmUnsavedDialog: (fileName: string) => Promise<'save' | 'discard' | 'cancel'>
@@ -110,7 +147,9 @@ export interface MdsrApi {
   // File watcher & OS events
   watchFile: (filePath: string) => Promise<void>
   unwatchFile: () => Promise<void>
+  watchWorkspaces: (folders: string[]) => Promise<void>
   onExternalFileChange: (cb: (filePath: string) => void) => () => void
+  onWorkspaceTreeChanged: (cb: () => void) => () => void
   onOpenFileFromOS: (cb: (filePath: string) => void) => () => void
 
   // Image & assets
@@ -128,6 +167,12 @@ export interface MdsrApi {
     mode: ImageSaveMode,
     customFolder: string
   ) => Promise<SaveImageResult>
+  cleanupUnusedImages: (
+    docPath: string | null,
+    markdown: string,
+    mode: ImageSaveMode,
+    customFolder: string
+  ) => Promise<CleanupImagesResult>
 
   // Themes
   listCustomThemes: () => Promise<ThemeInfo[]>
