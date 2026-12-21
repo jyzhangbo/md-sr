@@ -1479,6 +1479,8 @@ body,
   backdrop-filter: blur(4px);
   display: flex;
   flex-direction: column;
+  /* 阻止下层无边框标题栏的 -webkit-app-region: drag 拦截顶部工具栏点击 */
+  -webkit-app-region: no-drag;
 }
 
 .mdsr-mermaid-lightbox-toolbar {
@@ -1490,6 +1492,7 @@ body,
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border-color);
   user-select: none;
+  -webkit-app-region: no-drag;
 }
 
 .mdsr-mermaid-lightbox-toolbar button {
@@ -1506,6 +1509,7 @@ body,
   cursor: pointer;
   font-size: 12px;
   font-family: var(--font-mono);
+  -webkit-app-region: no-drag;
 }
 
 .mdsr-mermaid-lightbox-toolbar button:hover {

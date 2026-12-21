@@ -38,6 +38,17 @@ function extractMarkdownFileArg(argv: string[]): string | null {
   return null
 }
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(app.getAppPath(), 'build', 'icon.png'),
+    path.join(__dirname, '../../build/icon.png')
+  ]
+  for (const p of candidates) {
+    if (existsSync(p)) return p
+  }
+  return undefined
+}
+
 function createWindow(filePath?: string): BrowserWindow {
   const win = new BrowserWindow({
     width: 1200,
@@ -48,6 +59,7 @@ function createWindow(filePath?: string): BrowserWindow {
     show: false,
     backgroundColor: '#ffffff',
     title: 'MD-SR',
+    icon: resolveAppIconPath(),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,

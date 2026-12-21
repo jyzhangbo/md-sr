@@ -6,9 +6,12 @@ directories:
   output: release
 files:
   - out/**/*
+  - build/icon.png
   - package.json
 asar: true
+afterPack: build/afterPack.cjs
 win:
+  icon: build/icon.ico
   signAndEditExecutable: false
   target:
     - target: nsis
@@ -19,18 +22,22 @@ fileAssociations:
   - ext: md
     name: Markdown Document
     description: Markdown 文档
+    icon: build/icon.ico
     role: Editor
   - ext: markdown
     name: Markdown Document
     description: Markdown 文档
+    icon: build/icon.ico
     role: Editor
   - ext: mdown
     name: Markdown Document
     description: Markdown 文档
+    icon: build/icon.ico
     role: Editor
   - ext: mkd
     name: Markdown Document
     description: Markdown 文档
+    icon: build/icon.ico
     role: Editor
 nsis:
   oneClick: false
@@ -41,5 +48,8 @@ nsis:
   menuCategory: true
   shortcutName: MD-SR
   uninstallDisplayName: ${productName}
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
   deleteAppDataOnUninstall: false
   include: build/installer.nsh
