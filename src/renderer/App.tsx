@@ -10,7 +10,7 @@ import { StatusBar } from './components/StatusBar'
 import { FindBar } from './components/FindBar'
 import { SettingsModal } from './components/SettingsModal'
 import { PdfExportModal } from './components/PdfExportModal'
-import { EditorContextMenu } from './components/EditorContextMenu'
+import { EditorContextMenu, type EditorContextMenuState } from './components/EditorContextMenu'
 import { WysiwygEditor } from './editor/WysiwygEditor'
 import { SourceEditor } from './editor/SourceEditor'
 import type { EditorFormatCommand, SourceEditorHandle, WysiwygHandle } from './editor/editorTypes'
@@ -109,7 +109,7 @@ export const App: React.FC = () => {
   const wysiwygRef = useRef<WysiwygHandle>(null)
   const sourceRef = useRef<SourceEditorHandle>(null)
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [editorCtxMenu, setEditorCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const [editorCtxMenu, setEditorCtxMenu] = useState<EditorContextMenuState | null>(null)
 
   const getLatestMarkdown = useCallback((): string => {
     const state = useAppStore.getState()
@@ -435,6 +435,24 @@ export const App: React.FC = () => {
       }
     },
     [openDocumentByPath, showToast]
+  )
+
+  const handleOpenLinkHref = useCallback(
+    (href: string) => {
+      const trimmed = href.trim()
+      if (!trimmed) return
+      if (trimmed.startsWith('#')) {
+        wysiwygRef.current?.scrollToHeadingAnchor(trimmed)
+      } else if (/^(https?:|mailto:|tel:)/i.test(trimmed)) {
+        void window.mdsr.openExternalUrl(trimmed)
+      } else {
+        const hashIdx = trimmed.indexOf('#')
+        const filePart = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed
+        const anchorPart = hashIdx >= 0 ? trimmed.slice(hashIdx + 1) : undefined
+        void handleOpenLocalLink(filePart, anchorPart)
+      }
+    },
+    [handleOpenLocalLink]
   )
 
   const handleOpenSearchMatch = useCallback(
@@ -977,12 +995,15 @@ export const App: React.FC = () => {
         <main
           className="mdsr-main-pane"
           onContextMenu={(e) => {
-            const target = e.target as HTMLElement | null
+            const rawTarget = e.target as Node | null
+            const target = rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement ?? null
             if (target?.closest('.mdsr-findbar, .mdsr-link-dialog, .mdsr-slash-menu, .mdsr-tabbar')) {
               return
             }
             e.preventDefault()
-            setEditorCtxMenu({ x: e.clientX, y: e.clientY })
+            const linkHref = target?.closest('a')?.getAttribute('href')?.trim() || undefined
+            const selectedText = window.getSelection()?.toString() || undefined
+            setEditorCtxMenu({ x: e.clientX, y: e.clientY, linkHref, selectedText })
           }}
         >
           <TabBar
@@ -1052,6 +1073,7 @@ export const App: React.FC = () => {
         onExecFormat={handleExecFormat}
         onInsertText={handleInsertText}
         onCopyMarkdown={() => void handleCopyMarkdown()}
+        onOpenLink={handleOpenLinkHref}
         onToggleSourceMode={handleToggleSourceMode}
       />
 

@@ -4,13 +4,43 @@ import { useAppStore } from '../stores/appStore'
 import type { EditorFormatCommand } from '../editor/editorTypes'
 import { formatCurrentDate } from '../editor/slashCommands'
 
+export interface EditorContextMenuState {
+  x: number
+  y: number
+  /** 右键命中 <a> 链接时的 href */
+  linkHref?: string
+  /** 弹出右键菜单时捕获的选中文本（用于 execCommand 失效时兜底复制） */
+  selectedText?: string
+}
+
 interface EditorContextMenuProps {
-  menu: { x: number; y: number } | null
+  menu: EditorContextMenuState | null
   onClose: () => void
   onExecFormat: (cmd: EditorFormatCommand) => void
   onInsertText: (text: string) => void
   onCopyMarkdown: () => void
+  onOpenLink: (href: string) => void
   onToggleSourceMode: () => void
+}
+
+async function writeTextToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // 兜底：使用临时 textarea 触发复制
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    textarea.style.pointerEvents = 'none'
+    document.body.appendChild(textarea)
+    textarea.focus()
+    textarea.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(textarea)
+    return ok
+  }
 }
 
 export const EditorContextMenu: React.FC<EditorContextMenuProps> = ({
@@ -19,6 +49,7 @@ export const EditorContextMenu: React.FC<EditorContextMenuProps> = ({
   onExecFormat,
   onInsertText,
   onCopyMarkdown,
+  onOpenLink,
   onToggleSourceMode
 }) => {
   const mode = useAppStore((s) => s.mode)
@@ -47,7 +78,8 @@ export const EditorContextMenu: React.FC<EditorContextMenuProps> = ({
   if (!menu) return null
 
   const menuW = 220
-  const menuH = mode === 'wysiwyg' ? 370 : 220
+  const linkExtraH = menu.linkHref ? 72 : 0
+  const menuH = (mode === 'wysiwyg' ? 370 : 220) + linkExtraH
   const left = Math.min(Math.max(8, menu.x), Math.max(8, window.innerWidth - menuW - 8))
   const top = Math.min(Math.max(8, menu.y), Math.max(8, window.innerHeight - menuH - 8))
   const flipSubLeft = left + menuW + 195 > window.innerWidth
@@ -63,8 +95,34 @@ export const EditorContextMenu: React.FC<EditorContextMenuProps> = ({
     })
   }
 
+  const handleCopyLink = () => {
+    const href = menu.linkHref
+    if (!href) return
+    run(async () => {
+      const ok = await writeTextToClipboard(href)
+      showToast(ok ? '已复制链接地址' : '复制失败')
+    })
+  }
+
   const handleCopy = () => {
-    run(() => {
+    const liveSelected = window.getSelection()?.toString() || ''
+    const selectedText = liveSelected || menu.selectedText || ''
+    const linkHref = menu.linkHref
+    run(async () => {
+      // 有选中文本时优先使用原生 copy（保留编辑器富文本格式），失败再用纯文本剪贴板兜底
+      if (selectedText) {
+        const nativeOk = liveSelected ? document.execCommand('copy') : false
+        if (nativeOk) return
+        const ok = await writeTextToClipboard(selectedText)
+        if (!ok) showToast('复制失败')
+        return
+      }
+      // 未选中文本但右键落在链接上时，直接复制链接地址
+      if (linkHref) {
+        const ok = await writeTextToClipboard(linkHref)
+        showToast(ok ? '已复制链接地址' : '复制失败')
+        return
+      }
       document.execCommand('copy')
     })
   }
@@ -98,6 +156,19 @@ export const EditorContextMenu: React.FC<EditorContextMenuProps> = ({
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.preventDefault()}
     >
+      {menu.linkHref && (
+        <>
+          <button type="button" onClick={handleCopyLink}>
+            <span>复制链接地址</span>
+            <kbd />
+          </button>
+          <button type="button" onClick={() => run(() => onOpenLink(menu.linkHref!))}>
+            <span>打开链接</span>
+            <kbd>Ctrl+点击</kbd>
+          </button>
+          <div className="mdsr-dropdown-sep" />
+        </>
+      )}
       <button type="button" onClick={handleCut}>
         <span>剪切</span>
         <kbd>Ctrl+X</kbd>
