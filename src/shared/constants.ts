@@ -9,6 +9,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   fontSize: 16,
   editorMaxWidth: 860,
   showLineNumbersInCode: true,
+  hardwareAcceleration: false,
   focusMode: false,
   typewriterMode: false,
   sidebarVisible: true,

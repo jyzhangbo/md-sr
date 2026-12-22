@@ -54,6 +54,8 @@ export interface AppPreferences {
   fontSize: number
   editorMaxWidth: number
   showLineNumbersInCode: boolean
+  /** 是否开启 GPU 硬件加速（关闭可显著降低内存占用，重启生效） */
+  hardwareAcceleration: boolean
   focusMode: boolean
   typewriterMode: boolean
   sidebarVisible: boolean

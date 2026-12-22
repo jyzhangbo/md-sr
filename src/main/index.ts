@@ -3,9 +3,15 @@ import { existsSync } from 'fs'
 import path from 'path'
 import { pathToFileURL } from 'url'
 import { registerIpcHandlers } from './ipc/registerIpc'
+import { loadHardwareAccelerationSync } from './services/configStore'
 import { isMarkdownFile } from './services/fileService'
 import { unwatchWindowFile, unwatchWorkspaceFolders } from './services/fileWatcher'
 import { closeThemesWatcher, ensureThemesDir, watchThemesDir } from './services/themeService'
+
+// 默认关闭独立 GPU 进程以显著降低内存占用，可在「偏好设置」中手动开启（重启生效）
+if (!loadHardwareAccelerationSync()) {
+  app.disableHardwareAcceleration()
+}
 
 protocol.registerSchemesAsPrivileged([
   {

@@ -1,7 +1,44 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Node, InputRule, mergeAttributes } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
-import katex from 'katex'
+
+type KatexModule = typeof import('katex').default
+
+let cachedKatex: KatexModule | null = null
+let katexPromise: Promise<KatexModule> | null = null
+
+/** 按需动态加载 KaTeX 与样式表，无公式文档零加载 */
+function loadKatex(): Promise<KatexModule> {
+  if (cachedKatex) return Promise.resolve(cachedKatex)
+  if (!katexPromise) {
+    katexPromise = Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(
+      ([mod]) => {
+        cachedKatex = mod.default
+        return mod.default
+      }
+    )
+  }
+  return katexPromise
+}
+
+function useKatexReady(): boolean {
+  const [ready, setReady] = useState(Boolean(cachedKatex))
+  useEffect(() => {
+    if (cachedKatex) return
+    let alive = true
+    void loadKatex().then(() => {
+      if (alive) setReady(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+  return ready
+}
+
+function escapeHtml(raw: string): string {
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
 
 function renderKatexSafe(latex: string, displayMode: boolean): { html: string; error?: string } {
   const trimmed = latex.trim()
@@ -10,8 +47,11 @@ function renderKatexSafe(latex: string, displayMode: boolean): { html: string; e
       html: `<span class="mdsr-math-placeholder">${displayMode ? '点击输入 LaTeX 块级公式...' : '公式'}</span>`
     }
   }
+  if (!cachedKatex) {
+    return { html: `<span class="mdsr-math-placeholder">${escapeHtml(trimmed)}</span>` }
+  }
   try {
-    const html = katex.renderToString(trimmed, {
+    const html = cachedKatex.renderToString(trimmed, {
       displayMode,
       throwOnError: false,
       strict: 'ignore',
@@ -42,7 +82,11 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, selec
     }
   }, [editing])
 
-  const rendered = useMemo(() => renderKatexSafe(editing ? draft : latex, false), [editing, draft, latex])
+  const katexReady = useKatexReady()
+  const rendered = useMemo(
+    () => renderKatexSafe(editing ? draft : latex, false),
+    [editing, draft, latex, katexReady]
+  )
 
   const commit = () => {
     updateAttributes({ latex: draft })
@@ -115,7 +159,11 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, select
     }
   }, [editing])
 
-  const rendered = useMemo(() => renderKatexSafe(editing ? draft : latex, true), [editing, draft, latex])
+  const katexReady = useKatexReady()
+  const rendered = useMemo(
+    () => renderKatexSafe(editing ? draft : latex, true),
+    [editing, draft, latex, katexReady]
+  )
 
   const finishEdit = () => {
     updateAttributes({ latex: draft })

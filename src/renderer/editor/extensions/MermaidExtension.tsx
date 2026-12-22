@@ -3,25 +3,34 @@ import { createPortal } from 'react-dom'
 import { Node, InputRule, mergeAttributes } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
 import { Code2, Maximize2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react'
-import mermaid from 'mermaid'
 import { BUILTIN_THEMES } from '@shared/constants'
 import { useAppStore } from '../../stores/appStore'
 
+type MermaidModule = typeof import('mermaid').default
+
+let mermaidPromise: Promise<MermaidModule> | null = null
 let lastMermaidDark: boolean | null = null
 
 const MIN_INLINE_ZOOM = 0.5
 const MAX_INLINE_ZOOM = 4
 const ZOOM_STEP = 0.25
 
-function ensureMermaidTheme(isDark: boolean): void {
-  if (lastMermaidDark === isDark) return
-  lastMermaidDark = isDark
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: 'loose',
-    theme: isDark ? 'dark' : 'default',
-    fontFamily: '"Microsoft YaHei UI", "Segoe UI", sans-serif'
-  })
+/** 按需动态加载 Mermaid，避免打开无流程图文档时占用数十 MB 内存 */
+async function loadMermaid(isDark: boolean): Promise<MermaidModule> {
+  if (!mermaidPromise) {
+    mermaidPromise = import('mermaid').then((m) => m.default)
+  }
+  const mermaid = await mermaidPromise
+  if (lastMermaidDark !== isDark) {
+    lastMermaidDark = isDark
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'loose',
+      theme: isDark ? 'dark' : 'default',
+      fontFamily: '"Microsoft YaHei UI", "Segoe UI", sans-serif'
+    })
+  }
+  return mermaid
 }
 
 function clampZoom(val: number, min: number, max: number): number {
@@ -216,7 +225,8 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, sel
     let cancelled = false
     const timer = setTimeout(async () => {
       try {
-        ensureMermaidTheme(isDarkTheme)
+        const mermaid = await loadMermaid(isDarkTheme)
+        if (cancelled) return
         const renderId = `mdsr-mmd-${reactId}-${Date.now()}`
         const result = await mermaid.render(renderId, source)
         if (!cancelled) {

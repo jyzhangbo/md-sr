@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { BUILTIN_THEMES } from '@shared/constants'
 import type { OutlineItem } from '@shared/types'
 import { useAppStore } from './stores/appStore'
@@ -12,9 +12,12 @@ import { SettingsModal } from './components/SettingsModal'
 import { PdfExportModal } from './components/PdfExportModal'
 import { EditorContextMenu, type EditorContextMenuState } from './components/EditorContextMenu'
 import { WysiwygEditor } from './editor/WysiwygEditor'
-import { SourceEditor } from './editor/SourceEditor'
 import type { EditorFormatCommand, SourceEditorHandle, WysiwygHandle } from './editor/editorTypes'
 import type { DropPosition } from './editor/outlineMove'
+
+const SourceEditor = lazy(() =>
+  import('./editor/SourceEditor').then((m) => ({ default: m.SourceEditor }))
+)
 
 const CUSTOM_THEME_STYLE_ID = 'mdsr-custom-theme-style'
 
@@ -1053,11 +1056,19 @@ export const App: React.FC = () => {
               </div>
             </div>
           ) : (
-            <SourceEditor
-              ref={sourceRef}
-              value={markdown}
-              onChange={updateMarkdownFromEditor}
-            />
+            <Suspense
+              fallback={
+                <div style={{ padding: 24, color: 'var(--text-muted)', fontSize: 13 }}>
+                  正在加载源码编辑器...
+                </div>
+              }
+            >
+              <SourceEditor
+                ref={sourceRef}
+                value={markdown}
+                onChange={updateMarkdownFromEditor}
+              />
+            </Suspense>
           )}
         </main>
       </div>

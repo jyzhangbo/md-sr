@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { promises as fs } from 'fs'
+import { promises as fs, readFileSync } from 'fs'
 import path from 'path'
 import { DEFAULT_PREFERENCES } from '@shared/constants'
 import type { AppPreferences } from '@shared/types'
@@ -8,6 +8,20 @@ let cachedPreferences: AppPreferences | null = null
 
 function getPrefsPath(): string {
   return path.join(app.getPath('userData'), 'preferences.json')
+}
+
+/** 启动早期（app.whenReady 之前）同步读取硬件加速开关 */
+export function loadHardwareAccelerationSync(): boolean {
+  try {
+    const raw = readFileSync(getPrefsPath(), 'utf-8')
+    const parsed = JSON.parse(raw) as Partial<AppPreferences>
+    if (typeof parsed.hardwareAcceleration === 'boolean') {
+      return parsed.hardwareAcceleration
+    }
+  } catch {
+    // 首次启动或配置不存在时使用默认值
+  }
+  return DEFAULT_PREFERENCES.hardwareAcceleration
 }
 
 export async function loadPreferences(): Promise<AppPreferences> {

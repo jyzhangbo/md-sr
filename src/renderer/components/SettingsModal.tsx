@@ -212,7 +212,30 @@ export const SettingsModal: React.FC = () => {
           </section>
 
           <section className="mdsr-pref-section">
-            <h4>应用管理</h4>
+            <h4>性能与应用管理</h4>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">启用 GPU 硬件加速</div>
+                <div className="mdsr-pref-desc">
+                  关闭可省去独立 GPU 进程（降低 30–50 MB 内存占用）；修改后需重启 MD-SR 生效
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={prefs.hardwareAcceleration}
+                onChange={(e) => {
+                  const enabled = e.target.checked
+                  void patchPrefs({ hardwareAcceleration: enabled }).then(() => {
+                    showToast(
+                      enabled
+                        ? '已开启硬件加速，重启 MD-SR 后生效'
+                        : '已关闭硬件加速（低内存模式），重启 MD-SR 后生效'
+                    )
+                  })
+                }}
+              />
+            </div>
 
             <div className="mdsr-pref-row">
               <div>
