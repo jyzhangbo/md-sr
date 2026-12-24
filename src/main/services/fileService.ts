@@ -137,10 +137,12 @@ function getWindowsFileDropList(): Promise<string[]> {
 
 export async function readClipboardFilePaths(): Promise<string[]> {
   if (process.platform === 'win32') {
+    // 优先读取标准 CF_HDROP（FileDropList），兼容 IntelliJ IDEA / VS Code / 资源管理器等所有应用
+    const dropList = await getWindowsFileDropList()
+    if (dropList.length > 0) return dropList
+    // 兜底读取 FileNameW
     const first = getFileNameWFromClipboard()
-    if (!first) return []
-    const multi = await getWindowsFileDropList()
-    return multi.length > 0 ? multi : [first]
+    return first ? [first] : []
   }
   return []
 }

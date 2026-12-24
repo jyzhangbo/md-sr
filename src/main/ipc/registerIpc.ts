@@ -189,11 +189,17 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
 
   ipcMain.handle('file:paste-to-dir', async (_event, targetDir: string) => {
     const clipboardPaths = await readClipboardFilePaths()
-    const sources = clipboardPaths.length > 0 ? clipboardPaths : internalCopiedPaths
-    if (sources.length === 0) {
+    if (clipboardPaths.length > 0) {
+      return pastePathsIntoDirectory(clipboardPaths, targetDir)
+    }
+    // 仅当系统剪贴板文本仍与最近一次应用内复制一致时，才回退使用内部缓存，避免误粘贴陈旧文件
+    const currentText = clipboard.readText().trim()
+    const canUseInternal =
+      internalCopiedPaths.length > 0 && currentText === internalCopiedPaths[0]
+    if (!canUseInternal) {
       return { pastedPaths: [], skippedCount: 0, nonMarkdownCount: 0 }
     }
-    return pastePathsIntoDirectory(sources, targetDir)
+    return pastePathsIntoDirectory(internalCopiedPaths, targetDir)
   })
 
   ipcMain.handle(
