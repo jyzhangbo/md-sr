@@ -96,6 +96,12 @@ export interface SaveImageResult {
   absolutePath: string
 }
 
+export interface ClipboardPathItem {
+  path: string
+  isDirectory: boolean
+  isMarkdown: boolean
+}
+
 export interface PasteFilesResult {
   pastedPaths: string[]
   skippedCount: number
@@ -136,6 +142,7 @@ export interface MdsrApi {
   renamePath: (oldPath: string, newName: string) => Promise<string>
   deletePath: (targetPath: string) => Promise<void>
   copyPathToClipboard: (targetPath: string) => Promise<void>
+  readClipboardFiles: () => Promise<ClipboardPathItem[]>
   pasteFilesToDir: (targetDir: string) => Promise<PasteFilesResult>
   searchWorkspaces: (
     folders: string[],

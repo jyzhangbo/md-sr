@@ -991,6 +991,7 @@ export const App: React.FC = () => {
           onOpenFilePath={(p) => void openDocumentByPath(p)}
           onOpenSearchMatch={(p, q, cs) => void handleOpenSearchMatch(p, q, cs)}
           onOpenFolder={() => void handleOpenFolderDialog()}
+          onOpenFolderPath={(folder) => void loadWorkspaceFolder(folder)}
           onRefreshFolder={(folder) => void refreshWorkspace(folder)}
           onRemoveFolder={(folder) => void removeWorkspaceFolder(folder)}
           onSelectOutline={(pos) => wysiwygRef.current?.scrollToPos(pos)}

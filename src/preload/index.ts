@@ -45,6 +45,7 @@ const api: MdsrApi = {
   deletePath: (targetPath: string) => ipcRenderer.invoke('file:delete', targetPath),
   copyPathToClipboard: (targetPath: string) =>
     ipcRenderer.invoke('file:copy-path', targetPath),
+  readClipboardFiles: () => ipcRenderer.invoke('file:read-clipboard-paths'),
   pasteFilesToDir: (targetDir: string) =>
     ipcRenderer.invoke('file:paste-to-dir', targetDir),
   searchWorkspaces: (folders: string[], query: string, caseSensitive = false) =>

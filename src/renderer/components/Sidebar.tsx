@@ -23,6 +23,7 @@ interface SidebarProps {
   onOpenFilePath: (filePath: string) => void
   onOpenSearchMatch: (filePath: string, query: string, caseSensitive: boolean) => void
   onOpenFolder: () => void
+  onOpenFolderPath: (folderPath: string) => void
   onRefreshFolder: (folderPath?: string) => void
   onRemoveFolder: (folderPath: string) => void
   onSelectOutline: (pos: number) => void
@@ -82,6 +83,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenFilePath,
   onOpenSearchMatch,
   onOpenFolder,
+  onOpenFolderPath,
   onRefreshFolder,
   onRemoveFolder,
   onSelectOutline,
@@ -204,6 +206,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
       showToast(`已复制：${getFolderDisplayName(targetPath)}`)
     } catch (err) {
       showToast(`复制失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const handlePasteOpenFromClipboard = async () => {
+    try {
+      const items = await window.mdsr.readClipboardFiles()
+      if (items.length === 0) {
+        showToast('剪贴板中没有可打开的文件')
+        return
+      }
+
+      let openedDocs = 0
+      let addedFolders = 0
+      let skippedNonMd = 0
+
+      for (const item of items) {
+        if (item.isDirectory) {
+          onOpenFolderPath(item.path)
+          addedFolders += 1
+        } else if (item.isMarkdown) {
+          onOpenFilePath(item.path)
+          openedDocs += 1
+        } else {
+          skippedNonMd += 1
+        }
+      }
+
+      if (openedDocs === 0 && addedFolders === 0 && skippedNonMd > 0) {
+        showToast('剪贴板中的文件不是 Markdown 文档，无法直接打开')
+      } else if (skippedNonMd > 0) {
+        showToast(`已打开 ${openedDocs + addedFolders} 项（跳过 ${skippedNonMd} 个非 Markdown 文件）`)
+      }
+    } catch (err) {
+      showToast(`打开剪贴板文件失败：${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -368,18 +404,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div
           className="mdsr-sidebar-body"
           tabIndex={-1}
+          onClick={(e) => {
+            const el = e.target as HTMLElement | null
+            // 点击目录栏空白处时清除已选文件夹，使 Ctrl+V 变为直接打开剪贴板文件
+            if (!el?.closest('.mdsr-tree-row, .mdsr-ws-root-header')) {
+              selectedDirRef.current = null
+            }
+          }}
           onKeyDown={(e) => {
             if ((e.target as HTMLElement)?.tagName === 'INPUT') return
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
-              const target = selectedDirRef.current || primaryWorkspace
-              if (target) {
-                e.preventDefault()
-                void handlePasteIntoDir(target)
+              e.preventDefault()
+              if (selectedDirRef.current) {
+                void handlePasteIntoDir(selectedDirRef.current)
+              } else {
+                void handlePasteOpenFromClipboard()
               }
             }
           }}
           onContextMenu={(e) => {
             e.preventDefault()
+            selectedDirRef.current = null
             const pos = clampMenuPos(e.clientX, e.clientY, 210, 290)
             setCtxMenu({ kind: 'blank-files', x: pos.x, y: pos.y })
           }}
@@ -774,18 +819,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {ctxMenu.kind === 'blank-files' && (
             <>
+              <button
+                type="button"
+                onClick={() => {
+                  setCtxMenu(null)
+                  void handlePasteOpenFromClipboard()
+                }}
+              >
+                粘贴并打开文件
+              </button>
               {primaryWorkspace ? (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = selectedDirRef.current || primaryWorkspace
-                      setCtxMenu(null)
-                      void handlePasteIntoDir(target)
-                    }}
-                  >
-                    粘贴到目录
-                  </button>
                   <button
                     type="button"
                     onClick={() => {

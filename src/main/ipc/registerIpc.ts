@@ -1,8 +1,13 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'child_process'
-import { existsSync, readdirSync } from 'fs'
+import { existsSync, readdirSync, statSync } from 'fs'
 import path from 'path'
-import type { AppPreferences, ImageSaveMode, PdfExportOptions } from '@shared/types'
+import type {
+  AppPreferences,
+  ClipboardPathItem,
+  ImageSaveMode,
+  PdfExportOptions
+} from '@shared/types'
 import {
   loadPreferences,
   recordRecentFile,
@@ -12,6 +17,7 @@ import {
 import {
   createMarkdownFile,
   createSubFolder,
+  isMarkdownFile,
   pastePathsIntoDirectory,
   readClipboardFilePaths,
   readDirectoryTree,
@@ -185,6 +191,30 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
     internalCopiedPaths = [targetPath]
     // 写入纯文本路径同时清除系统剪贴板中旧的 FileNameW，确保以本次复制为准
     clipboard.writeText(targetPath)
+  })
+
+  ipcMain.handle('file:read-clipboard-paths', async (): Promise<ClipboardPathItem[]> => {
+    let rawPaths = await readClipboardFilePaths()
+    if (rawPaths.length === 0) {
+      const currentText = clipboard.readText().trim()
+      if (internalCopiedPaths.length > 0 && currentText === internalCopiedPaths[0]) {
+        rawPaths = internalCopiedPaths
+      }
+    }
+    const items: ClipboardPathItem[] = []
+    for (const p of rawPaths) {
+      try {
+        const st = statSync(p)
+        items.push({
+          path: p,
+          isDirectory: st.isDirectory(),
+          isMarkdown: !st.isDirectory() && isMarkdownFile(p)
+        })
+      } catch {
+        // 忽略不存在或无权访问的路径
+      }
+    }
+    return items
   })
 
   ipcMain.handle('file:paste-to-dir', async (_event, targetDir: string) => {
