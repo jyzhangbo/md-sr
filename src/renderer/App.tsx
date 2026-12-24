@@ -659,7 +659,10 @@ export const App: React.FC = () => {
     }
 
     root.style.setProperty('--editor-font-size', `${prefs.fontSize}px`)
-    root.style.setProperty('--editor-max-width', `${prefs.editorMaxWidth}px`)
+    root.style.setProperty(
+      '--editor-max-width',
+      prefs.editorMaxWidth > 0 ? `${prefs.editorMaxWidth}px` : 'none'
+    )
   }, [prefs.theme, prefs.fontSize, prefs.editorMaxWidth, customThemes, printLightOverride])
 
   // Smart debounced auto-save for existing files

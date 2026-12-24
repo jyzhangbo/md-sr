@@ -29,9 +29,13 @@ export async function loadPreferences(): Promise<AppPreferences> {
   try {
     const raw = await fs.readFile(getPrefsPath(), 'utf-8')
     const parsed = JSON.parse(raw) as Partial<AppPreferences>
+    // 平滑迁移旧版默认固定宽度 860px → 0（自适应铺满，减少大屏两侧空白）
+    const migratedWidth = parsed.editorMaxWidth === 860 ? 0 : parsed.editorMaxWidth
     cachedPreferences = {
       ...DEFAULT_PREFERENCES,
       ...parsed,
+      editorMaxWidth:
+        typeof migratedWidth === 'number' ? migratedWidth : DEFAULT_PREFERENCES.editorMaxWidth,
       recentFiles: Array.isArray(parsed.recentFiles) ? parsed.recentFiles : [],
       recentFolders: Array.isArray(parsed.recentFolders) ? parsed.recentFolders : [],
       workspaceFolders: Array.isArray(parsed.workspaceFolders) ? parsed.workspaceFolders : [],

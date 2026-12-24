@@ -7,7 +7,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   imageSaveMode: 'assets',
   imageCustomFolder: './assets',
   fontSize: 16,
-  editorMaxWidth: 860,
+  /** 0 表示自适应铺满编辑区，正数表示固定最大像素宽度 */
+  editorMaxWidth: 0,
   showLineNumbersInCode: true,
   hardwareAcceleration: false,
   focusMode: false,

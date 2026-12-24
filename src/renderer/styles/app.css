@@ -852,7 +852,7 @@ body,
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 36px 48px 120px;
+  padding: 28px 28px 120px;
   position: relative;
 }
 
@@ -860,7 +860,7 @@ body,
   margin: 0 auto;
   width: 100%;
   font-size: var(--editor-font-size, 16px);
-  max-width: var(--editor-max-width, 860px);
+  max-width: var(--editor-max-width, none);
 }
 
 .mdsr-wysiwyg-host.is-typewriter-mode .mdsr-prosemirror {

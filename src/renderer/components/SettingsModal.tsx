@@ -100,17 +100,33 @@ export const SettingsModal: React.FC = () => {
 
             <div className="mdsr-pref-row">
               <div>
-                <div className="mdsr-pref-label">正文最大宽度 ({prefs.editorMaxWidth}px)</div>
-                <div className="mdsr-pref-desc">舒适的居中阅读排版宽度</div>
+                <div className="mdsr-pref-label">
+                  正文宽度（{prefs.editorMaxWidth > 0 ? `${prefs.editorMaxWidth}px` : '自适应铺满'}）
+                </div>
+                <div className="mdsr-pref-desc">默认铺满编辑区减少两侧留白，也可关闭后手动限定最大宽度</div>
               </div>
-              <input
-                type="range"
-                min={680}
-                max={1200}
-                step={20}
-                value={prefs.editorMaxWidth}
-                onChange={(e) => void patchPrefs({ editorMaxWidth: Number(e.target.value) })}
-              />
+              <div className="mdsr-pref-control-group">
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={prefs.editorMaxWidth <= 0}
+                    onChange={(e) =>
+                      void patchPrefs({ editorMaxWidth: e.target.checked ? 0 : 1200 })
+                    }
+                  />
+                  铺满窗口
+                </label>
+                {prefs.editorMaxWidth > 0 && (
+                  <input
+                    type="range"
+                    min={800}
+                    max={2000}
+                    step={40}
+                    value={Math.min(2000, Math.max(800, prefs.editorMaxWidth))}
+                    onChange={(e) => void patchPrefs({ editorMaxWidth: Number(e.target.value) })}
+                  />
+                )}
+              </div>
             </div>
 
             <div className="mdsr-pref-row">
