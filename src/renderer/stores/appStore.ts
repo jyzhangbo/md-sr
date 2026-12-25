@@ -138,8 +138,8 @@ interface AppState {
   switchTab: (tabId: string, currentMarkdown?: string, currentScrollTop?: number) => DocumentTab | null
   closeTab: (tabId: string) => DocumentTab
   updateMarkdownFromEditor: (markdown: string) => void
-  markSaved: (filePath: string, fileName: string) => void
-  setExternalChanged: (changed: boolean) => void
+  markSaved: (filePath: string, fileName: string, targetTabId?: string) => void
+  setExternalChanged: (changed: boolean, targetFilePath?: string) => void
   setWorkspaces: (workspaces: WorkspaceRoot[]) => void
   upsertWorkspace: (folder: string, tree: FileTreeNode[]) => void
   removeWorkspace: (folder: string) => void
@@ -409,18 +409,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       tabs: s.tabs.map((t) => (t.id === s.activeTabId ? { ...t, markdown, isDirty: true } : t))
     })),
 
-  markSaved: (filePath, fileName) =>
+  markSaved: (filePath, fileName, targetTabId) =>
     set((s) => {
       const now = Date.now()
+      const tabId = targetTabId ?? s.activeTabId
+      const isActive = tabId === s.activeTabId
       return {
-        filePath,
-        fileName,
-        isDirty: false,
-        isUntitled: false,
-        externalChanged: false,
-        lastSavedAt: now,
+        ...(isActive
+          ? {
+              filePath,
+              fileName,
+              isDirty: false,
+              isUntitled: false,
+              externalChanged: false,
+              lastSavedAt: now
+            }
+          : {}),
         tabs: s.tabs.map((t) =>
-          t.id === s.activeTabId
+          t.id === tabId
             ? {
                 ...t,
                 filePath,
@@ -435,11 +441,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }),
 
-  setExternalChanged: (externalChanged) =>
-    set((s) => ({
-      externalChanged,
-      tabs: s.tabs.map((t) => (t.id === s.activeTabId ? { ...t, externalChanged } : t))
-    })),
+  setExternalChanged: (externalChanged, targetFilePath) =>
+    set((s) => {
+      if (targetFilePath) {
+        const targetKey = normPath(targetFilePath)
+        const activeMatches = normPath(s.filePath) === targetKey
+        return {
+          ...(activeMatches ? { externalChanged } : {}),
+          tabs: s.tabs.map((t) =>
+            t.filePath && normPath(t.filePath) === targetKey ? { ...t, externalChanged } : t
+          )
+        }
+      }
+      return {
+        externalChanged,
+        tabs: s.tabs.map((t) => (t.id === s.activeTabId ? { ...t, externalChanged } : t))
+      }
+    }),
 
   setWorkspaces: (workspaces) => set({ workspaces }),
 

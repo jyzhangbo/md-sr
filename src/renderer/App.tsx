@@ -199,15 +199,19 @@ export const App: React.FC = () => {
     [upsertWorkspace]
   )
 
-  const saveCurrentDocument = useCallback(
-    async (forceSaveAs = false): Promise<boolean> => {
+  const saveTabById = useCallback(
+    async (targetTabId: string, forceSaveAs = false): Promise<boolean> => {
       const state = useAppStore.getState()
-      const content = getLatestMarkdown()
+      const targetTab = state.tabs.find((t) => t.id === targetTabId)
+      if (!targetTab) return true
 
-      if (!forceSaveAs && state.filePath) {
+      const isActive = targetTab.id === state.activeTabId
+      const content = isActive ? getLatestMarkdown() : targetTab.markdown
+
+      if (!forceSaveAs && targetTab.filePath) {
         try {
-          await window.mdsr.saveFile(state.filePath, content)
-          markSaved(state.filePath, state.fileName)
+          await window.mdsr.saveFile(targetTab.filePath, content)
+          markSaved(targetTab.filePath, targetTab.fileName, targetTab.id)
           return true
         } catch (err) {
           showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`)
@@ -215,14 +219,16 @@ export const App: React.FC = () => {
         }
       }
 
-      const defaultName = state.fileName.endsWith('.md')
-        ? state.fileName
-        : `${state.fileName}.md`
+      const defaultName = targetTab.fileName.endsWith('.md')
+        ? targetTab.fileName
+        : `${targetTab.fileName}.md`
       const saved = await window.mdsr.saveFileAsDialog(defaultName, content)
       if (!saved) return false
-      markSaved(saved.filePath, saved.name)
-      void window.mdsr.watchFile(saved.filePath)
-      await patchPrefs({ lastOpenFile: saved.filePath })
+      markSaved(saved.filePath, saved.name, targetTab.id)
+      if (useAppStore.getState().activeTabId === targetTab.id) {
+        void window.mdsr.watchFile(saved.filePath)
+        await patchPrefs({ lastOpenFile: saved.filePath })
+      }
       await ensureFileDirInWorkspaces(saved.filePath)
       void refreshWorkspace()
       showToast(`已保存：${saved.name}`)
@@ -238,20 +244,37 @@ export const App: React.FC = () => {
     ]
   )
 
-  const confirmBeforeDiscard = useCallback(async (): Promise<boolean> => {
+  const saveCurrentDocument = useCallback(
+    async (forceSaveAs = false): Promise<boolean> => {
+      return saveTabById(useAppStore.getState().activeTabId, forceSaveAs)
+    },
+    [saveTabById]
+  )
+
+  const confirmBeforeDiscardTab = useCallback(
+    async (targetTabId: string): Promise<boolean> => {
+      const state = useAppStore.getState()
+      const target = state.tabs.find((t) => t.id === targetTabId)
+      if (!target || !target.isDirty) return true
+
+      // If auto-save is on and doc already has a path, flush that exact tab directly without touching other tabs
+      if (state.prefs.autoSave && target.filePath) {
+        return saveTabById(target.id, false)
+      }
+
+      const choice = await window.mdsr.confirmUnsavedDialog(target.fileName)
+      if (choice === 'cancel') return false
+      if (choice === 'save') return saveTabById(target.id, false)
+      return true
+    },
+    [saveTabById]
+  )
+
+  const flushActiveTabAutoSave = useCallback(() => {
     const state = useAppStore.getState()
-    if (!state.isDirty) return true
-
-    // If auto-save is on and doc already has a path, flush immediately without nagging
-    if (state.prefs.autoSave && state.filePath) {
-      return saveCurrentDocument(false)
-    }
-
-    const choice = await window.mdsr.confirmUnsavedDialog(state.fileName)
-    if (choice === 'cancel') return false
-    if (choice === 'save') return saveCurrentDocument(false)
-    return true
-  }, [saveCurrentDocument])
+    if (!state.prefs.autoSave || !state.filePath || !state.isDirty) return
+    void saveTabById(state.activeTabId, false)
+  }, [saveTabById])
 
   const persistTabsMeta = useCallback(() => {
     const s = useAppStore.getState()
@@ -339,6 +362,8 @@ export const App: React.FC = () => {
 
   const handleSelectTab = useCallback(
     (tabId: string) => {
+      if (tabId === useAppStore.getState().activeTabId) return
+      flushActiveTabAutoSave()
       const switched = switchTab(
         tabId,
         getLatestMarkdown(),
@@ -349,7 +374,14 @@ export const App: React.FC = () => {
       restoreScrollTop(switched.scrollTop)
       persistTabsMeta()
     },
-    [getLatestMarkdown, persistTabsMeta, restoreScrollTop, switchTab, syncWatcherForPath]
+    [
+      flushActiveTabAutoSave,
+      getLatestMarkdown,
+      persistTabsMeta,
+      restoreScrollTop,
+      switchTab,
+      syncWatcherForPath
+    ]
   )
 
   const handleCloseTab = useCallback(
@@ -359,10 +391,7 @@ export const App: React.FC = () => {
       if (!target) return
 
       if (target.isDirty) {
-        if (tabId !== state.activeTabId) {
-          handleSelectTab(tabId)
-        }
-        const ok = await confirmBeforeDiscard()
+        const ok = await confirmBeforeDiscardTab(tabId)
         if (!ok) return
       }
 
@@ -373,8 +402,7 @@ export const App: React.FC = () => {
     },
     [
       closeTab,
-      confirmBeforeDiscard,
-      handleSelectTab,
+      confirmBeforeDiscardTab,
       persistTabsMeta,
       restoreScrollTop,
       syncWatcherForPath
@@ -388,15 +416,11 @@ export const App: React.FC = () => {
       .map((t) => t.id)
 
     for (const id of dirtyIds) {
-      const cur = useAppStore.getState()
-      if (cur.activeTabId !== id) {
-        handleSelectTab(id)
-      }
-      const ok = await confirmBeforeDiscard()
+      const ok = await confirmBeforeDiscardTab(id)
       if (!ok) return false
     }
     return true
-  }, [confirmBeforeDiscard, handleSelectTab])
+  }, [confirmBeforeDiscardTab])
 
   const handleOpenFileDialog = useCallback(async () => {
     const doc = await window.mdsr.openFileDialog()
@@ -590,8 +614,8 @@ export const App: React.FC = () => {
     const unsubWin = window.mdsr.onWindowStateChange((v) => setIsMaximized(v))
     const unsubThemes = window.mdsr.onThemesUpdated(() => void refreshCustomThemes())
     const unsubWsTree = window.mdsr.onWorkspaceTreeChanged(() => void refreshWorkspace())
-    const unsubExtChange = window.mdsr.onExternalFileChange(() => {
-      setExternalChanged(true)
+    const unsubExtChange = window.mdsr.onExternalFileChange((changedPath) => {
+      setExternalChanged(true, changedPath)
     })
     const unsubClose = window.mdsr.onRequestClose(async () => {
       const ok = await confirmAllTabsBeforeWindowClose()
@@ -935,11 +959,11 @@ export const App: React.FC = () => {
         }
         setPrintingState(true, needsLightOverride)
 
-        // Wait for fonts & Mermaid SVG re-render settle
+        // Wait for fonts & lazy KaTeX/Mermaid SVG re-render settle
         if (document.fonts) {
           await document.fonts.ready
         }
-        await new Promise((r) => setTimeout(r, 380))
+        await new Promise((r) => setTimeout(r, wasSource ? 700 : 380))
 
         const result = await window.mdsr.exportPdf({
           pageSize: opts.pageSize,

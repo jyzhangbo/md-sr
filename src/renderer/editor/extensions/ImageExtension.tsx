@@ -124,6 +124,10 @@ const ImageNodeView: React.FC<NodeViewProps> = ({ node, selected, updateAttribut
 
   const displaySrc = resolveDisplayImageSrc(rawSrc, docPath)
 
+  useEffect(() => {
+    setFailed(false)
+  }, [displaySrc])
+
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
