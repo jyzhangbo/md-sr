@@ -21,6 +21,8 @@ interface EditorContextMenuProps {
   onCopyMarkdown: () => void
   onOpenLink: (href: string) => void
   onToggleSourceMode: () => void
+  onUploadCurrentToCloud?: () => void
+  onOpenHistory?: () => void
 }
 
 async function writeTextToClipboard(text: string): Promise<boolean> {
@@ -50,9 +52,12 @@ export const EditorContextMenu: React.FC<EditorContextMenuProps> = ({
   onInsertText,
   onCopyMarkdown,
   onOpenLink,
-  onToggleSourceMode
+  onToggleSourceMode,
+  onUploadCurrentToCloud,
+  onOpenHistory
 }) => {
   const mode = useAppStore((s) => s.mode)
+  const filePath = useAppStore((s) => s.filePath)
   const prefs = useAppStore((s) => s.prefs)
   const patchPrefs = useAppStore((s) => s.patchPrefs)
   const setFindOpen = useAppStore((s) => s.setFindOpen)
@@ -341,6 +346,18 @@ export const EditorContextMenu: React.FC<EditorContextMenuProps> = ({
             <kbd>F9</kbd>
           </button>
         </>
+      )}
+      {filePath && onUploadCurrentToCloud && (
+        <button type="button" onClick={() => run(onUploadCurrentToCloud)}>
+          <span>上传当前文档到云端</span>
+          <kbd />
+        </button>
+      )}
+      {filePath && onOpenHistory && (
+        <button type="button" onClick={() => run(onOpenHistory)}>
+          <span>查看历史版本...</span>
+          <kbd>Ctrl+Alt+H</kbd>
+        </button>
       )}
       <button type="button" onClick={() => run(() => setPdfDialogOpen(true))}>
         <span>导出为 PDF...</span>

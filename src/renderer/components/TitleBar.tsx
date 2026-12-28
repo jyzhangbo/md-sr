@@ -6,6 +6,7 @@ import {
   FileDown,
   FilePlus,
   FolderOpen,
+  History,
   Menu,
   Minus,
   Palette,
@@ -26,6 +27,7 @@ interface TitleBarProps {
   onOpenRecentFolder: (folderPath: string) => void
   onSave: () => void
   onSaveAs: () => void
+  onOpenHistory: () => void
   onExecFormat: (cmd: EditorFormatCommand) => void
   onToggleSourceMode: () => void
 }
@@ -40,6 +42,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onOpenRecentFolder,
   onSave,
   onSaveAs,
+  onOpenHistory,
   onExecFormat,
   onToggleSourceMode
 }) => {
@@ -220,6 +223,16 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                         <button type="button" onClick={() => runAndClose(onSaveAs)}>
                           <span className="item-left">另存为...</span>
                           <kbd>Ctrl+Shift+S</kbd>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!filePath}
+                          onClick={() => runAndClose(onOpenHistory)}
+                        >
+                          <span className="item-left">
+                            <History size={14} /> 历史版本...
+                          </span>
+                          <kbd>Ctrl+Alt+H</kbd>
                         </button>
                         <div className="mdsr-dropdown-sep" />
                         <button

@@ -21,5 +21,9 @@
     "src/renderer/**/*",
     "src/shared/**/*",
     "tests/**/*"
+  ],
+  "exclude": [
+    "tests/cloudUtils.test.ts",
+    "tests/historyUtils.test.ts"
   ]
 }

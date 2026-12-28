@@ -17,6 +17,7 @@ import type { FileTreeNode, OutlineItem } from '@shared/types'
 import { useAppStore } from '../stores/appStore'
 import type { DropPosition } from '../editor/outlineMove'
 import { WorkspaceSearchPanel } from './WorkspaceSearchPanel'
+import { CloudSyncPanel } from './CloudSyncPanel'
 
 interface SidebarProps {
   onNewFile: () => void
@@ -29,6 +30,11 @@ interface SidebarProps {
   onSelectOutline: (pos: number) => void
   onMoveOutlineSection: (source: OutlineItem, target: OutlineItem, position: DropPosition) => void
   onScrollDocument: (where: 'top' | 'bottom') => void
+  onUploadFileToCloud: (filePath: string) => void
+  onOpenFileHistory: (filePath: string) => void
+  onRequestCloudDownload: (profileId: string, remoteFileName: string, targetDir: string) => void
+  cloudRefreshToken: number
+  onCloudProfilesChanged: () => void
 }
 
 type ContextMenuState =
@@ -88,7 +94,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRemoveFolder,
   onSelectOutline,
   onMoveOutlineSection,
-  onScrollDocument
+  onScrollDocument,
+  onUploadFileToCloud,
+  onOpenFileHistory,
+  onRequestCloudDownload,
+  cloudRefreshToken,
+  onCloudProfilesChanged
 }) => {
   const prefs = useAppStore((s) => s.prefs)
   const patchPrefs = useAppStore((s) => s.patchPrefs)
@@ -396,9 +407,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           搜索
         </button>
+        <button
+          type="button"
+          className={prefs.sidebarTab === 'cloud' ? 'active' : ''}
+          onClick={() => setSidebarTab('cloud')}
+        >
+          云同步
+        </button>
       </div>
 
-      {prefs.sidebarTab === 'search' ? (
+      {prefs.sidebarTab === 'cloud' ? (
+        <CloudSyncPanel
+          refreshToken={cloudRefreshToken}
+          onUploadCurrentFile={() => {
+            if (activeFilePath) onUploadFileToCloud(activeFilePath)
+          }}
+          onRequestDownloadFile={onRequestCloudDownload}
+          onProfilesChanged={onCloudProfilesChanged}
+        />
+      ) : prefs.sidebarTab === 'search' ? (
         <WorkspaceSearchPanel onOpenMatch={onOpenSearchMatch} />
       ) : prefs.sidebarTab === 'files' ? (
         <div
@@ -646,15 +673,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {ctxMenu.kind === 'node' && (
             <>
               {!ctxMenu.node.isDirectory && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void window.mdsr.openNewWindow(ctxMenu.node.path)
-                    setCtxMenu(null)
-                  }}
-                >
-                  在新窗口中打开
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = ctxMenu.node.path
+                      setCtxMenu(null)
+                      onUploadFileToCloud(target)
+                    }}
+                  >
+                    上传到云端
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = ctxMenu.node.path
+                      setCtxMenu(null)
+                      onOpenFileHistory(target)
+                    }}
+                  >
+                    查看历史版本...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void window.mdsr.openNewWindow(ctxMenu.node.path)
+                      setCtxMenu(null)
+                    }}
+                  >
+                    在新窗口中打开
+                  </button>
+                </>
               )}
               {ctxMenu.node.isDirectory && (
                 <>

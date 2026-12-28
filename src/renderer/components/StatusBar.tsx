@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { AlignCenterVertical, Code2, Eye, PanelLeft } from 'lucide-react'
+import { AlignCenterVertical, Cloud, Code2, Eye, PanelLeft } from 'lucide-react'
 import { useAppStore } from '../stores/appStore'
 
 interface StatusBarProps {
@@ -42,6 +42,16 @@ export const StatusBar: React.FC<StatusBarProps> = ({ onToggleSourceMode }) => {
         <span className="mdsr-save-indicator">
           {!filePath ? '未保存新文档' : isDirty ? '编辑中...' : '已保存'}
         </span>
+
+        <button
+          type="button"
+          className={`mdsr-status-btn ${prefs.sidebarVisible && prefs.sidebarTab === 'cloud' ? 'active' : ''}`}
+          title="打开云同步面板"
+          onClick={() => void patchPrefs({ sidebarVisible: true, sidebarTab: 'cloud' })}
+        >
+          <Cloud size={13} />
+          <span>云同步</span>
+        </button>
 
         <button
           type="button"

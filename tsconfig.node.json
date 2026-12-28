@@ -19,6 +19,8 @@
     "electron.vite.config.*",
     "src/main/**/*",
     "src/preload/**/*",
-    "src/shared/**/*"
+    "src/shared/**/*",
+    "tests/cloudUtils.test.ts",
+    "tests/historyUtils.test.ts"
   ]
 }

@@ -1,7 +1,7 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { FolderOpen, Trash2, X } from 'lucide-react'
 import { BUILTIN_THEMES } from '@shared/constants'
-import type { ImageSaveMode } from '@shared/types'
+import type { HistoryDirInfo, ImageSaveMode } from '@shared/types'
 import { useAppStore } from '../stores/appStore'
 
 export const SettingsModal: React.FC = () => {
@@ -11,6 +11,21 @@ export const SettingsModal: React.FC = () => {
   const patchPrefs = useAppStore((s) => s.patchPrefs)
   const customThemes = useAppStore((s) => s.customThemes)
   const showToast = useAppStore((s) => s.showToast)
+  const [historyDirInfo, setHistoryDirInfo] = useState<HistoryDirInfo | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void window.mdsr
+      .historyGetDir()
+      .then((info) => {
+        if (!cancelled) setHistoryDirInfo(info)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [open, prefs.historyStoragePath])
 
   if (!open) return null
 
@@ -224,6 +239,144 @@ export const SettingsModal: React.FC = () => {
                   <option value={3000}>3000ms</option>
                 </select>
               </div>
+            )}
+          </section>
+
+          <section className="mdsr-pref-section">
+            <h4>本地历史版本</h4>
+
+            <div className="mdsr-pref-row">
+              <div>
+                <div className="mdsr-pref-label">启用本地历史版本</div>
+                <div className="mdsr-pref-desc">
+                  快照独立存储在应用数据目录，不污染你的笔记文件夹
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={prefs.historyEnabled}
+                onChange={(e) => void patchPrefs({ historyEnabled: e.target.checked })}
+              />
+            </div>
+
+            {prefs.historyEnabled && (
+              <>
+                <div className="mdsr-pref-row">
+                  <div>
+                    <div className="mdsr-pref-label">保留天数</div>
+                    <div className="mdsr-pref-desc">超过设定天数的旧版本快照将自动清理</div>
+                  </div>
+                  <select
+                    value={prefs.historyRetentionDays}
+                    onChange={(e) => {
+                      const days = Number(e.target.value)
+                      void patchPrefs({ historyRetentionDays: days }).then(() => {
+                        void window.mdsr.historyPruneAll()
+                      })
+                    }}
+                  >
+                    <option value={7}>7 天</option>
+                    <option value={15}>15 天</option>
+                    <option value={30}>30 天（推荐）</option>
+                    <option value={90}>90 天</option>
+                    <option value={180}>180 天</option>
+                    <option value={365}>365 天</option>
+                    <option value={0}>不限天数</option>
+                  </select>
+                </div>
+
+                <div className="mdsr-pref-row">
+                  <div>
+                    <div className="mdsr-pref-label">单文件最多保留条数</div>
+                    <div className="mdsr-pref-desc">每个文档最多保留的快照数量，超出后自动淘汰最早版本</div>
+                  </div>
+                  <select
+                    value={prefs.historyMaxSnapshots}
+                    onChange={(e) => {
+                      const count = Number(e.target.value)
+                      void patchPrefs({ historyMaxSnapshots: count }).then(() => {
+                        void window.mdsr.historyPruneAll()
+                      })
+                    }}
+                  >
+                    <option value={10}>10 条</option>
+                    <option value={20}>20 条</option>
+                    <option value={30}>30 条（推荐）</option>
+                    <option value={50}>50 条</option>
+                    <option value={100}>100 条</option>
+                    <option value={200}>200 条</option>
+                    <option value={0}>不限条数</option>
+                  </select>
+                </div>
+
+                <div className="mdsr-pref-row">
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="mdsr-pref-label">
+                      历史版本保存路径{historyDirInfo?.isCustom ? '（自定义）' : '（默认）'}
+                    </div>
+                    <div
+                      className="mdsr-pref-desc mdsr-pref-path-text"
+                      title={historyDirInfo?.path || prefs.historyStoragePath || ''}
+                    >
+                      {historyDirInfo?.path || prefs.historyStoragePath || '正在读取...'}
+                    </div>
+                  </div>
+                  <div className="mdsr-pref-control-group">
+                    <button
+                      type="button"
+                      className="mdsr-secondary-btn"
+                      onClick={async () => {
+                        const chosen = await window.mdsr.historySelectFolder()
+                        if (!chosen) return
+                        await patchPrefs({ historyStoragePath: chosen })
+                        showToast('历史版本保存路径已更新')
+                      }}
+                    >
+                      选择目录...
+                    </button>
+                    <button
+                      type="button"
+                      className="mdsr-secondary-btn"
+                      onClick={() => void window.mdsr.historyOpenFolder()}
+                    >
+                      <FolderOpen size={13} /> 打开目录
+                    </button>
+                    {prefs.historyStoragePath && (
+                      <button
+                        type="button"
+                        className="mdsr-secondary-btn"
+                        onClick={async () => {
+                          await patchPrefs({ historyStoragePath: '' })
+                          showToast('已恢复默认历史版本目录')
+                        }}
+                      >
+                        恢复默认
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mdsr-pref-row">
+                  <div>
+                    <div className="mdsr-pref-label">立即按规则清理过期历史</div>
+                    <div className="mdsr-pref-desc">扫描所有文档并清理超出保留天数或条数的旧快照</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="mdsr-secondary-btn"
+                    onClick={async () => {
+                      const res = await window.mdsr.historyPruneAll()
+                      showToast(
+                        res.removedSnapshots > 0
+                          ? `已清理 ${res.removedSnapshots} 条过期快照，当前保留 ${res.remainingSnapshots} 条`
+                          : `没有需要清理的过期快照（当前保留 ${res.remainingSnapshots} 条）`
+                      )
+                    }}
+                  >
+                    <Trash2 size={13} /> 立即清理
+                  </button>
+                </div>
+              </>
             )}
           </section>
 

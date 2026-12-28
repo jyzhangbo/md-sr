@@ -10,6 +10,8 @@ import { StatusBar } from './components/StatusBar'
 import { FindBar } from './components/FindBar'
 import { SettingsModal } from './components/SettingsModal'
 import { PdfExportModal } from './components/PdfExportModal'
+import { CloudConflictModal, type CloudConflictInfo } from './components/CloudConflictModal'
+import { HistoryModal } from './components/HistoryModal'
 import { EditorContextMenu, type EditorContextMenuState } from './components/EditorContextMenu'
 import { WysiwygEditor } from './editor/WysiwygEditor'
 import type { EditorFormatCommand, SourceEditorHandle, WysiwygHandle } from './editor/editorTypes'
@@ -113,6 +115,15 @@ export const App: React.FC = () => {
   const sourceRef = useRef<SourceEditorHandle>(null)
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [editorCtxMenu, setEditorCtxMenu] = useState<EditorContextMenuState | null>(null)
+  const [historyFilePath, setHistoryFilePath] = useState<string | null>(null)
+  const [cloudRefreshToken, setCloudRefreshToken] = useState(0)
+  const [cloudConflict, setCloudConflict] = useState<CloudConflictInfo | null>(null)
+  const [cloudBusy, setCloudBusy] = useState(false)
+  const pendingCloudActionRef = useRef<
+    | { kind: 'upload'; profileId: string; localFilePath: string }
+    | { kind: 'download'; profileId: string; remoteFileName: string; targetDir: string }
+    | null
+  >(null)
 
   const getLatestMarkdown = useCallback((): string => {
     const state = useAppStore.getState()
@@ -200,7 +211,11 @@ export const App: React.FC = () => {
   )
 
   const saveTabById = useCallback(
-    async (targetTabId: string, forceSaveAs = false): Promise<boolean> => {
+    async (
+      targetTabId: string,
+      forceSaveAs = false,
+      saveReason: 'manual-save' | 'auto-save' = 'auto-save'
+    ): Promise<boolean> => {
       const state = useAppStore.getState()
       const targetTab = state.tabs.find((t) => t.id === targetTabId)
       if (!targetTab) return true
@@ -210,7 +225,7 @@ export const App: React.FC = () => {
 
       if (!forceSaveAs && targetTab.filePath) {
         try {
-          await window.mdsr.saveFile(targetTab.filePath, content)
+          await window.mdsr.saveFile(targetTab.filePath, content, saveReason)
           markSaved(targetTab.filePath, targetTab.fileName, targetTab.id)
           return true
         } catch (err) {
@@ -225,6 +240,7 @@ export const App: React.FC = () => {
       const saved = await window.mdsr.saveFileAsDialog(defaultName, content)
       if (!saved) return false
       markSaved(saved.filePath, saved.name, targetTab.id)
+      void window.mdsr.historyCreate(saved.filePath, content, 'manual-save').catch(() => {})
       if (useAppStore.getState().activeTabId === targetTab.id) {
         void window.mdsr.watchFile(saved.filePath)
         await patchPrefs({ lastOpenFile: saved.filePath })
@@ -245,8 +261,11 @@ export const App: React.FC = () => {
   )
 
   const saveCurrentDocument = useCallback(
-    async (forceSaveAs = false): Promise<boolean> => {
-      return saveTabById(useAppStore.getState().activeTabId, forceSaveAs)
+    async (
+      forceSaveAs = false,
+      saveReason: 'manual-save' | 'auto-save' = 'auto-save'
+    ): Promise<boolean> => {
+      return saveTabById(useAppStore.getState().activeTabId, forceSaveAs, saveReason)
     },
     [saveTabById]
   )
@@ -727,12 +746,17 @@ export const App: React.FC = () => {
 
       if (key === 's' && !e.shiftKey) {
         e.preventDefault()
-        void saveCurrentDocument(false).then((ok) => {
+        void saveCurrentDocument(false, 'manual-save').then((ok) => {
           if (ok) showToast('已保存')
         })
       } else if (key === 's' && e.shiftKey) {
         e.preventDefault()
-        void saveCurrentDocument(true)
+        void saveCurrentDocument(true, 'manual-save')
+      } else if (key === 'h' && e.altKey && !e.shiftKey) {
+        e.preventDefault()
+        const fp = useAppStore.getState().filePath
+        if (fp) setHistoryFilePath(fp)
+        else showToast('请先保存文档到本地后再查看历史版本')
       } else if (key === 'o' && !e.shiftKey) {
         e.preventDefault()
         void handleOpenFileDialog()
@@ -943,6 +967,189 @@ export const App: React.FC = () => {
     sourceRef.current?.clearSearch()
   }, [])
 
+  // ============================================================
+  // Third-party single-file cloud sync handlers
+  // ============================================================
+
+  const performCloudUpload = useCallback(
+    async (
+      profileId: string,
+      localFilePath: string,
+      strategy: 'ask' | 'overwrite' | 'rename'
+    ) => {
+      setCloudBusy(true)
+      try {
+        // Flush active tab changes before uploading that file
+        const state = useAppStore.getState()
+        const matchingTab = state.tabs.find(
+          (t) =>
+            t.filePath &&
+            normalizePathForCompare(t.filePath) === normalizePathForCompare(localFilePath)
+        )
+        if (matchingTab && matchingTab.isDirty) {
+          await saveTabById(matchingTab.id, false)
+        }
+
+        const res = await window.mdsr.cloudUploadFile(profileId, localFilePath, strategy)
+        if (res.status === 'conflict') {
+          pendingCloudActionRef.current = { kind: 'upload', profileId, localFilePath }
+          setCloudConflict({
+            direction: 'upload',
+            fileName: res.remoteName || localFilePath.split(/[\\/]/).pop() || '',
+            suggestedRename: res.suggestedRename || ''
+          })
+          return
+        }
+
+        setCloudConflict(null)
+        pendingCloudActionRef.current = null
+        if (res.status === 'uploaded') {
+          setCloudRefreshToken((n) => n + 1)
+          const assetTip =
+            res.uploadedAssetsCount && res.uploadedAssetsCount > 0
+              ? `（含 ${res.uploadedAssetsCount} 张图片）`
+              : ''
+          const skipTip =
+            res.skippedAssets && res.skippedAssets.length > 0
+              ? `，跳过 ${res.skippedAssets.length} 个缺失/超限资源`
+              : ''
+          showToast(`已上传至云端：${res.remoteName}${assetTip}${skipTip}`)
+        }
+      } catch (err) {
+        setCloudConflict(null)
+        pendingCloudActionRef.current = null
+        showToast(`上传失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        setCloudBusy(false)
+      }
+    },
+    [saveTabById, showToast]
+  )
+
+  const handleUploadFileToCloud = useCallback(
+    async (localFilePath: string) => {
+      try {
+        const profilesState = await window.mdsr.cloudGetProfiles()
+        if (!profilesState.activeProfileId) {
+          setSidebarTab('cloud')
+          showToast('请先在左侧「云同步」面板添加第三方账号')
+          return
+        }
+        await performCloudUpload(profilesState.activeProfileId, localFilePath, 'ask')
+      } catch (err) {
+        showToast(`上传失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    },
+    [performCloudUpload, setSidebarTab, showToast]
+  )
+
+  const performCloudDownload = useCallback(
+    async (
+      profileId: string,
+      remoteFileName: string,
+      targetDir: string,
+      strategy: 'ask' | 'overwrite' | 'rename'
+    ) => {
+      setCloudBusy(true)
+      try {
+        const res = await window.mdsr.cloudDownloadFile(
+          profileId,
+          remoteFileName,
+          targetDir,
+          strategy
+        )
+        if (res.status === 'conflict') {
+          pendingCloudActionRef.current = {
+            kind: 'download',
+            profileId,
+            remoteFileName,
+            targetDir
+          }
+          setCloudConflict({
+            direction: 'download',
+            fileName: remoteFileName,
+            suggestedRename: res.suggestedRename || remoteFileName
+          })
+          return
+        }
+
+        setCloudConflict(null)
+        pendingCloudActionRef.current = null
+        if (res.status === 'downloaded' && res.localPath) {
+          await openDocumentByPath(res.localPath, true)
+          await refreshWorkspace(targetDir)
+          const assetTip =
+            res.downloadedAssetsCount && res.downloadedAssetsCount > 0
+              ? `（含 ${res.downloadedAssetsCount} 张图片）`
+              : ''
+          const skipTip =
+            res.skippedAssets && res.skippedAssets.length > 0
+              ? `，未找到 ${res.skippedAssets.length} 张云端图片`
+              : ''
+          showToast(
+            `已下载到 ${res.localPath.split(/[\\/]/).pop()}${assetTip}${skipTip}`
+          )
+        }
+      } catch (err) {
+        setCloudConflict(null)
+        pendingCloudActionRef.current = null
+        showToast(`下载失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        setCloudBusy(false)
+      }
+    },
+    [openDocumentByPath, refreshWorkspace, showToast]
+  )
+
+  const resolveCloudConflict = useCallback(
+    (strategy: 'overwrite' | 'rename') => {
+      const action = pendingCloudActionRef.current
+      if (!action) {
+        setCloudConflict(null)
+        return
+      }
+      if (action.kind === 'upload') {
+        void performCloudUpload(action.profileId, action.localFilePath, strategy)
+      } else {
+        void performCloudDownload(
+          action.profileId,
+          action.remoteFileName,
+          action.targetDir,
+          strategy
+        )
+      }
+    },
+    [performCloudDownload, performCloudUpload]
+  )
+
+  const getCurrentLiveContent = useCallback(
+    async (targetPath: string): Promise<string> => {
+      const state = useAppStore.getState()
+      const targetKey = normalizePathForCompare(targetPath)
+      if (state.filePath && normalizePathForCompare(state.filePath) === targetKey) {
+        return getLatestMarkdown()
+      }
+      const openTab = state.tabs.find(
+        (t) => t.filePath && normalizePathForCompare(t.filePath) === targetKey
+      )
+      if (openTab) return openTab.markdown
+      const doc = await window.mdsr.readFile(targetPath)
+      return doc.content
+    },
+    [getLatestMarkdown]
+  )
+
+  const handleOpenHistoryForPath = useCallback(
+    (targetPath: string | null) => {
+      if (!targetPath) {
+        showToast('请先保存文档到本地后再查看历史版本')
+        return
+      }
+      setHistoryFilePath(targetPath)
+    },
+    [showToast]
+  )
+
   // PDF Export flow (preserves theme, KaTeX, Mermaid)
   const handleExportPdf = useCallback(
     async (opts: { pageSize: 'A4' | 'Letter'; marginMm: number; keepDarkBackground: boolean }) => {
@@ -1000,11 +1207,12 @@ export const App: React.FC = () => {
         onOpenRecentFile={(p) => void openDocumentByPath(p)}
         onOpenRecentFolder={(p) => void loadWorkspaceFolder(p)}
         onSave={() =>
-          void saveCurrentDocument(false).then((ok) => {
+          void saveCurrentDocument(false, 'manual-save').then((ok) => {
             if (ok) showToast('已保存')
           })
         }
-        onSaveAs={() => void saveCurrentDocument(true)}
+        onSaveAs={() => void saveCurrentDocument(true, 'manual-save')}
+        onOpenHistory={() => handleOpenHistoryForPath(useAppStore.getState().filePath)}
         onExecFormat={handleExecFormat}
         onToggleSourceMode={handleToggleSourceMode}
       />
@@ -1021,6 +1229,13 @@ export const App: React.FC = () => {
           onSelectOutline={(pos) => wysiwygRef.current?.scrollToPos(pos)}
           onMoveOutlineSection={handleMoveOutlineSection}
           onScrollDocument={handleScrollDocument}
+          onUploadFileToCloud={(p) => void handleUploadFileToCloud(p)}
+          onOpenFileHistory={(p) => handleOpenHistoryForPath(p)}
+          onRequestCloudDownload={(profileId, remoteName, targetDir) =>
+            void performCloudDownload(profileId, remoteName, targetDir, 'ask')
+          }
+          cloudRefreshToken={cloudRefreshToken}
+          onCloudProfilesChanged={() => setCloudRefreshToken((n) => n + 1)}
         />
 
         <main
@@ -1106,6 +1321,25 @@ export const App: React.FC = () => {
       <SettingsModal />
       <PdfExportModal onConfirmExport={handleExportPdf} />
       <QuickOpenModal onSelectFile={(p) => void openDocumentByPath(p)} />
+      <CloudConflictModal
+        conflict={cloudConflict}
+        busy={cloudBusy}
+        onOverwrite={() => resolveCloudConflict('overwrite')}
+        onRename={() => resolveCloudConflict('rename')}
+        onCancel={() => {
+          setCloudConflict(null)
+          pendingCloudActionRef.current = null
+        }}
+      />
+      <HistoryModal
+        filePath={historyFilePath}
+        getCurrentLiveContent={getCurrentLiveContent}
+        onClose={() => setHistoryFilePath(null)}
+        onRestored={async (fp) => {
+          await openDocumentByPath(fp, true)
+          showToast('已恢复到所选历史版本（恢复前内容已自动备份）')
+        }}
+      />
       <EditorContextMenu
         menu={editorCtxMenu}
         onClose={() => setEditorCtxMenu(null)}
@@ -1114,6 +1348,11 @@ export const App: React.FC = () => {
         onCopyMarkdown={() => void handleCopyMarkdown()}
         onOpenLink={handleOpenLinkHref}
         onToggleSourceMode={handleToggleSourceMode}
+        onUploadCurrentToCloud={() => {
+          const fp = useAppStore.getState().filePath
+          if (fp) void handleUploadFileToCloud(fp)
+        }}
+        onOpenHistory={() => handleOpenHistoryForPath(useAppStore.getState().filePath)}
       />
 
       {toast && <div className="mdsr-toast no-print">{toast}</div>}

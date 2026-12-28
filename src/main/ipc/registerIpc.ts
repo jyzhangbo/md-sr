@@ -5,6 +5,9 @@ import path from 'path'
 import type {
   AppPreferences,
   ClipboardPathItem,
+  CloudConflictStrategy,
+  CloudProfileInput,
+  HistorySnapshotReason,
   ImageSaveMode,
   PdfExportOptions
 } from '@shared/types'
@@ -40,6 +43,32 @@ import {
 } from '../services/assetService'
 import { listCustomThemes, openThemesFolder } from '../services/themeService'
 import { exportWindowToPdf } from '../services/pdfService'
+import {
+  deleteCloudProfile,
+  getCloudProfilesState,
+  resolveProfileSecret,
+  saveCloudProfile,
+  setActiveCloudProfile
+} from '../services/cloud/cloudStore'
+import {
+  deleteCloudFile,
+  downloadSingleFile,
+  listCloudFiles,
+  testCloudProfileInput,
+  uploadSingleFile
+} from '../services/cloud/cloudSyncService'
+import { createGitHubPrivateRepo, listGitHubRepos } from '../services/cloud/providers/githubProvider'
+import { createGiteePrivateRepo, listGiteeRepos } from '../services/cloud/providers/giteeProvider'
+import {
+  clearFileHistory,
+  deleteHistorySnapshot,
+  getHistoryDirInfo,
+  getHistorySnapshot,
+  listHistorySnapshots,
+  openHistoryFolder,
+  pruneAllHistory,
+  recordHistorySnapshot
+} from '../services/history/historyService'
 
 export interface WindowLifecycleHooks {
   createWindow: (filePath?: string) => BrowserWindow
@@ -136,12 +165,21 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
     return doc
   })
 
-  ipcMain.handle('file:save', async (_event, filePath: string, content: string) => {
-    markSelfWrite(filePath)
-    await writeDocument(filePath, content)
-    await recordRecentFile(filePath)
-    return { ok: true }
-  })
+  ipcMain.handle(
+    'file:save',
+    async (
+      _event,
+      filePath: string,
+      content: string,
+      reason: 'manual-save' | 'auto-save' = 'auto-save'
+    ) => {
+      markSelfWrite(filePath)
+      await writeDocument(filePath, content)
+      await recordRecentFile(filePath)
+      void recordHistorySnapshot(filePath, content, reason).catch(() => {})
+      return { ok: true }
+    }
+  )
 
   ipcMain.handle(
     'file:save-as-dialog',
@@ -424,5 +462,140 @@ export function registerIpcHandlers(hooks: WindowLifecycleHooks): void {
     app.quit()
 
     return { ok: true }
+  })
+
+  // Third-party single-file cloud sync
+  ipcMain.handle('cloud:get-profiles', async () => {
+    return getCloudProfilesState()
+  })
+
+  ipcMain.handle('cloud:save-profile', async (_event, input: CloudProfileInput) => {
+    return saveCloudProfile(input)
+  })
+
+  ipcMain.handle('cloud:delete-profile', async (_event, profileId: string) => {
+    return deleteCloudProfile(profileId)
+  })
+
+  ipcMain.handle('cloud:set-active-profile', async (_event, profileId: string | null) => {
+    return setActiveCloudProfile(profileId)
+  })
+
+  ipcMain.handle('cloud:test-profile', async (_event, input: CloudProfileInput) => {
+    return testCloudProfileInput(input)
+  })
+
+  ipcMain.handle(
+    'cloud:list-git-repos',
+    async (_event, provider: 'github' | 'gitee', token: string, profileId?: string) => {
+      const resolvedToken = await resolveProfileSecret(token, profileId)
+      if (!resolvedToken) {
+        return { ok: false, repos: [], message: '请先填写访问令牌（Token）' }
+      }
+      return provider === 'github'
+        ? listGitHubRepos(resolvedToken)
+        : listGiteeRepos(resolvedToken)
+    }
+  )
+
+  ipcMain.handle(
+    'cloud:create-git-repo',
+    async (
+      _event,
+      provider: 'github' | 'gitee',
+      token: string,
+      repoName: string,
+      profileId?: string
+    ) => {
+      const resolvedToken = await resolveProfileSecret(token, profileId)
+      if (!resolvedToken) {
+        return { ok: false, message: '请先填写访问令牌（Token）' }
+      }
+      return provider === 'github'
+        ? createGitHubPrivateRepo(resolvedToken, repoName)
+        : createGiteePrivateRepo(resolvedToken, repoName)
+    }
+  )
+
+  ipcMain.handle('cloud:list-files', async (_event, profileId: string) => {
+    return listCloudFiles(profileId)
+  })
+
+  ipcMain.handle(
+    'cloud:upload-file',
+    async (
+      _event,
+      profileId: string,
+      localFilePath: string,
+      strategy: CloudConflictStrategy = 'ask'
+    ) => {
+      return uploadSingleFile(profileId, localFilePath, strategy)
+    }
+  )
+
+  ipcMain.handle(
+    'cloud:download-file',
+    async (
+      _event,
+      profileId: string,
+      remoteFileName: string,
+      targetDir: string,
+      strategy: CloudConflictStrategy = 'ask'
+    ) => {
+      return downloadSingleFile(profileId, remoteFileName, targetDir, strategy)
+    }
+  )
+
+  ipcMain.handle(
+    'cloud:delete-file',
+    async (_event, profileId: string, remoteFileName: string) => {
+      return deleteCloudFile(profileId, remoteFileName)
+    }
+  )
+
+  // Local file version history
+  ipcMain.handle('history:list', async (_event, filePath: string) => {
+    return listHistorySnapshots(filePath)
+  })
+
+  ipcMain.handle('history:get', async (_event, filePath: string, snapshotId: string) => {
+    return getHistorySnapshot(filePath, snapshotId)
+  })
+
+  ipcMain.handle(
+    'history:create',
+    async (_event, filePath: string, content: string, reason: HistorySnapshotReason) => {
+      return recordHistorySnapshot(filePath, content, reason)
+    }
+  )
+
+  ipcMain.handle('history:delete', async (_event, filePath: string, snapshotId: string) => {
+    return deleteHistorySnapshot(filePath, snapshotId)
+  })
+
+  ipcMain.handle('history:clear-file', async (_event, filePath: string) => {
+    return clearFileHistory(filePath)
+  })
+
+  ipcMain.handle('history:prune-all', async () => {
+    return pruneAllHistory()
+  })
+
+  ipcMain.handle('history:get-dir', async () => {
+    return getHistoryDirInfo()
+  })
+
+  ipcMain.handle('history:select-folder', async (event) => {
+    const win = getSenderWindow(event)
+    const result = await dialog.showOpenDialog(win ?? BrowserWindow.getFocusedWindow()!, {
+      title: '选择历史版本保存目录',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  ipcMain.handle('history:open-folder', async () => {
+    await openHistoryFolder()
   })
 }

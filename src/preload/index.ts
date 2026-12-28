@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   AppPreferences,
+  CloudConflictStrategy,
+  CloudProfileInput,
+  HistorySnapshotReason,
   ImageSaveMode,
   MdsrApi,
   PdfExportOptions
@@ -31,8 +34,8 @@ const api: MdsrApi = {
   openFileDialog: () => ipcRenderer.invoke('file:open-dialog'),
   openFolderDialog: () => ipcRenderer.invoke('file:open-folder-dialog'),
   readFile: (filePath: string) => ipcRenderer.invoke('file:read', filePath),
-  saveFile: (filePath: string, content: string) =>
-    ipcRenderer.invoke('file:save', filePath, content),
+  saveFile: (filePath: string, content: string, reason?: 'manual-save' | 'auto-save') =>
+    ipcRenderer.invoke('file:save', filePath, content, reason),
   saveFileAsDialog: (defaultName: string, content: string) =>
     ipcRenderer.invoke('file:save-as-dialog', defaultName, content),
   readDirectory: (dirPath: string) => ipcRenderer.invoke('file:read-dir', dirPath),
@@ -115,7 +118,49 @@ const api: MdsrApi = {
   getPreferences: () => ipcRenderer.invoke('prefs:get'),
   savePreferences: (patch: Partial<AppPreferences>) => ipcRenderer.invoke('prefs:save', patch),
 
-  uninstallApp: () => ipcRenderer.invoke('app:uninstall')
+  uninstallApp: () => ipcRenderer.invoke('app:uninstall'),
+
+  cloudGetProfiles: () => ipcRenderer.invoke('cloud:get-profiles'),
+  cloudSaveProfile: (input: CloudProfileInput) => ipcRenderer.invoke('cloud:save-profile', input),
+  cloudDeleteProfile: (profileId: string) => ipcRenderer.invoke('cloud:delete-profile', profileId),
+  cloudSetActiveProfile: (profileId: string | null) =>
+    ipcRenderer.invoke('cloud:set-active-profile', profileId),
+  cloudTestProfile: (input: CloudProfileInput) => ipcRenderer.invoke('cloud:test-profile', input),
+  cloudListGitRepos: (provider: 'github' | 'gitee', token: string, profileId?: string) =>
+    ipcRenderer.invoke('cloud:list-git-repos', provider, token, profileId),
+  cloudCreateGitRepo: (
+    provider: 'github' | 'gitee',
+    token: string,
+    repoName: string,
+    profileId?: string
+  ) => ipcRenderer.invoke('cloud:create-git-repo', provider, token, repoName, profileId),
+  cloudListFiles: (profileId: string) => ipcRenderer.invoke('cloud:list-files', profileId),
+  cloudUploadFile: (
+    profileId: string,
+    localFilePath: string,
+    strategy: CloudConflictStrategy = 'ask'
+  ) => ipcRenderer.invoke('cloud:upload-file', profileId, localFilePath, strategy),
+  cloudDownloadFile: (
+    profileId: string,
+    remoteFileName: string,
+    targetDir: string,
+    strategy: CloudConflictStrategy = 'ask'
+  ) => ipcRenderer.invoke('cloud:download-file', profileId, remoteFileName, targetDir, strategy),
+  cloudDeleteFile: (profileId: string, remoteFileName: string) =>
+    ipcRenderer.invoke('cloud:delete-file', profileId, remoteFileName),
+
+  historyList: (filePath: string) => ipcRenderer.invoke('history:list', filePath),
+  historyGet: (filePath: string, snapshotId: string) =>
+    ipcRenderer.invoke('history:get', filePath, snapshotId),
+  historyCreate: (filePath: string, content: string, reason: HistorySnapshotReason) =>
+    ipcRenderer.invoke('history:create', filePath, content, reason),
+  historyDelete: (filePath: string, snapshotId: string) =>
+    ipcRenderer.invoke('history:delete', filePath, snapshotId),
+  historyClearFile: (filePath: string) => ipcRenderer.invoke('history:clear-file', filePath),
+  historyPruneAll: () => ipcRenderer.invoke('history:prune-all'),
+  historyGetDir: () => ipcRenderer.invoke('history:get-dir'),
+  historySelectFolder: () => ipcRenderer.invoke('history:select-folder'),
+  historyOpenFolder: () => ipcRenderer.invoke('history:open-folder')
 }
 
 contextBridge.exposeInMainWorld('mdsr', api)
