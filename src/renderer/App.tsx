@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { BUILTIN_THEMES } from '@shared/constants'
-import type { OutlineItem } from '@shared/types'
+import type { FileTreeNode, OutlineItem } from '@shared/types'
 import { useAppStore } from './stores/appStore'
 import { TitleBar } from './components/TitleBar'
 import { Sidebar } from './components/Sidebar'
@@ -43,6 +43,17 @@ function isPathInsideDir(filePath: string, dirPath: string): boolean {
   const f = normalizePathForCompare(filePath)
   const d = normalizePathForCompare(dirPath)
   return f === d || f.startsWith(`${d}/`)
+}
+
+function treeContainsFile(nodes: FileTreeNode[], targetKey: string): boolean {
+  for (const n of nodes) {
+    if (!n.isDirectory) {
+      if (normalizePathForCompare(n.path) === targetKey) return true
+    } else if (n.children && treeContainsFile(n.children, targetKey)) {
+      return true
+    }
+  }
+  return false
 }
 
 function resolveRelativeLocalPath(currentDocPath: string | null, rawHref: string): string | null {
@@ -165,14 +176,28 @@ export const App: React.FC = () => {
 
   const ensureFileDirInWorkspaces = useCallback(
     async (targetFilePath: string) => {
+      const targetKey = normalizePathForCompare(targetFilePath)
       const currentWorkspaces = useAppStore.getState().workspaces
-      const alreadyCovered = currentWorkspaces.some((w) => isPathInsideDir(targetFilePath, w.path))
-      if (alreadyCovered) return
+      const coveringWs = currentWorkspaces.find((w) => isPathInsideDir(targetFilePath, w.path))
+
+      if (coveringWs) {
+        if (treeContainsFile(coveringWs.tree, targetKey)) return
+        // 先刷新一次覆盖它的工作区，确保新复制/新建的文件出现在树中
+        try {
+          const freshTree = await window.mdsr.readDirectory(coveringWs.path)
+          upsertWorkspace(coveringWs.path, freshTree)
+          if (treeContainsFile(freshTree, targetKey)) return
+        } catch {
+          // 刷新失败则回退挂载父目录
+        }
+      }
+
+      // 未被任何工作区覆盖，或位于被忽略的隐藏子目录/超深子目录中时，直接挂载父目录
       const parentDir = getParentDir(targetFilePath)
       if (!parentDir) return
       await loadWorkspaceFolder(parentDir, { switchToFilesTab: false, silent: true })
     },
-    [loadWorkspaceFolder]
+    [loadWorkspaceFolder, upsertWorkspace]
   )
 
   const removeWorkspaceFolder = useCallback(
@@ -338,6 +363,9 @@ export const App: React.FC = () => {
           syncWatcherForPath(switched.filePath)
           restoreScrollTop(switched.scrollTop)
           persistTabsMeta()
+          if (switched.filePath) {
+            await ensureFileDirInWorkspaces(switched.filePath)
+          }
         }
         return
       }

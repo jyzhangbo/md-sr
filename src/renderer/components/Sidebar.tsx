@@ -60,12 +60,20 @@ function collectAllDirPaths(nodes: FileTreeNode[], acc: string[] = []): string[]
   return acc
 }
 
-function collectAncestorDirs(nodes: FileTreeNode[], targetLower: string, chain: string[] = []): string[] | null {
+function normalizePathForCompare(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function collectAncestorDirs(
+  nodes: FileTreeNode[],
+  targetNorm: string,
+  chain: string[] = []
+): string[] | null {
   for (const n of nodes) {
     if (!n.isDirectory) {
-      if (n.path.toLowerCase() === targetLower) return chain
+      if (normalizePathForCompare(n.path) === targetNorm) return chain
     } else if (n.children) {
-      const found = collectAncestorDirs(n.children, targetLower, [...chain, n.path])
+      const found = collectAncestorDirs(n.children, targetNorm, [...chain, n.path])
       if (found) return found
     }
   }
@@ -124,9 +132,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // 当前活动文件变化时，自动展开其所在的根目录和祖先子文件夹
   useEffect(() => {
     if (!activeFilePath || workspaces.length === 0) return
-    const targetLower = activeFilePath.toLowerCase()
+    const targetNorm = normalizePathForCompare(activeFilePath)
     for (const ws of workspaces) {
-      const ancestors = collectAncestorDirs(ws.tree, targetLower)
+      const ancestors = collectAncestorDirs(ws.tree, targetNorm)
       if (ancestors !== null) {
         setCollapsedRoots((prev) => {
           if (!prev.has(ws.path)) return prev
@@ -325,7 +333,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       const isActive =
         !node.isDirectory &&
         activeFilePath !== null &&
-        activeFilePath.toLowerCase() === node.path.toLowerCase()
+        normalizePathForCompare(activeFilePath) === normalizePathForCompare(node.path)
 
       return (
         <div key={node.path}>
