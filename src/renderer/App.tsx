@@ -14,11 +14,17 @@ import { CloudConflictModal, type CloudConflictInfo } from './components/CloudCo
 import { HistoryModal } from './components/HistoryModal'
 import { EditorContextMenu, type EditorContextMenuState } from './components/EditorContextMenu'
 import { WysiwygEditor } from './editor/WysiwygEditor'
+import type { ExcalidrawHandle } from './editor/ExcalidrawEditor'
+import { isExcalidrawDocument } from './editor/excalidrawFormat'
 import type { EditorFormatCommand, SourceEditorHandle, WysiwygHandle } from './editor/editorTypes'
 import type { DropPosition } from './editor/outlineMove'
 
 const SourceEditor = lazy(() =>
   import('./editor/SourceEditor').then((m) => ({ default: m.SourceEditor }))
+)
+
+const ExcalidrawEditor = lazy(() =>
+  import('./editor/ExcalidrawEditor').then((m) => ({ default: m.ExcalidrawEditor }))
 )
 
 const CUSTOM_THEME_STYLE_ID = 'mdsr-custom-theme-style'
@@ -89,6 +95,7 @@ export const App: React.FC = () => {
   const filePath = useAppStore((s) => s.filePath)
   const fileName = useAppStore((s) => s.fileName)
   const markdown = useAppStore((s) => s.markdown)
+  const docLoadToken = useAppStore((s) => s.docLoadToken)
   const isDirty = useAppStore((s) => s.isDirty)
   const externalChanged = useAppStore((s) => s.externalChanged)
   const mode = useAppStore((s) => s.mode)
@@ -123,6 +130,7 @@ export const App: React.FC = () => {
 
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const wysiwygRef = useRef<WysiwygHandle>(null)
+  const excalidrawRef = useRef<ExcalidrawHandle>(null)
   const sourceRef = useRef<SourceEditorHandle>(null)
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [editorCtxMenu, setEditorCtxMenu] = useState<EditorContextMenuState | null>(null)
@@ -138,8 +146,13 @@ export const App: React.FC = () => {
 
   const getLatestMarkdown = useCallback((): string => {
     const state = useAppStore.getState()
-    if (state.mode === 'wysiwyg' && wysiwygRef.current) {
-      return wysiwygRef.current.getMarkdownNow()
+    if (state.mode === 'wysiwyg') {
+      if (isExcalidrawDocument(state.filePath, state.markdown) && excalidrawRef.current) {
+        return excalidrawRef.current.getMarkdownNow()
+      }
+      if (wysiwygRef.current) {
+        return wysiwygRef.current.getMarkdownNow()
+      }
     }
     return state.markdown
   }, [])
@@ -1271,7 +1284,11 @@ export const App: React.FC = () => {
           onContextMenu={(e) => {
             const rawTarget = e.target as Node | null
             const target = rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement ?? null
-            if (target?.closest('.mdsr-findbar, .mdsr-link-dialog, .mdsr-slash-menu, .mdsr-tabbar')) {
+            if (
+              target?.closest(
+                '.mdsr-findbar, .mdsr-link-dialog, .mdsr-slash-menu, .mdsr-tabbar, .mdsr-excalidraw-host'
+              )
+            ) {
               return
             }
             e.preventDefault()
@@ -1316,16 +1333,34 @@ export const App: React.FC = () => {
           />
 
           {mode === 'wysiwyg' ? (
-            <div className="mdsr-editor-scroll" ref={scrollContainerRef}>
-              <div className="mdsr-editor-inner">
-                <WysiwygEditor
-                  ref={wysiwygRef}
-                  scrollContainerRef={scrollContainerRef}
+            isExcalidrawDocument(filePath, markdown) ? (
+              <Suspense
+                fallback={
+                  <div style={{ padding: 24, color: 'var(--text-muted)', fontSize: 13 }}>
+                    正在加载 Excalidraw 画布...
+                  </div>
+                }
+              >
+                <ExcalidrawEditor
+                  ref={excalidrawRef}
+                  markdown={markdown}
+                  docLoadToken={docLoadToken}
                   onRequestMarkdownSync={updateMarkdownFromEditor}
-                  onOpenLocalLink={(href, anchor) => void handleOpenLocalLink(href, anchor)}
+                  onSwitchToSource={handleToggleSourceMode}
                 />
+              </Suspense>
+            ) : (
+              <div className="mdsr-editor-scroll" ref={scrollContainerRef}>
+                <div className="mdsr-editor-inner">
+                  <WysiwygEditor
+                    ref={wysiwygRef}
+                    scrollContainerRef={scrollContainerRef}
+                    onRequestMarkdownSync={updateMarkdownFromEditor}
+                    onOpenLocalLink={(href, anchor) => void handleOpenLocalLink(href, anchor)}
+                  />
+                </div>
               </div>
-            </div>
+            )
           ) : (
             <Suspense
               fallback={
