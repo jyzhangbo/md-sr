@@ -1,5 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
+import { EditorState } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import Table from '@tiptap/extension-table'
 import TableRow from '@tiptap/extension-table-row'
@@ -115,6 +116,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
     )
     const scrollToHeadingAnchorRef = useRef<(anchor: string) => boolean>(() => false)
     const isProgrammaticLoad = useRef(false)
+    const lastLoadedTokenRef = useRef<number>(docLoadToken)
     const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const hostRef = useRef<HTMLDivElement>(null)
 
@@ -405,12 +407,40 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
       }
     })
 
-    // Sync external document loads (new file, open file, reload from disk, switch back from source mode)
+    // Sync external document loads (new file, open file, switch tab, reload from disk, switch back from source mode)
+    // 使用全新 EditorState 替换文档，彻底隔离并清空撤销/重做历史栈，防止 Ctrl+Z 撤回成其他文件的内容
     useEffect(() => {
       if (!editor) return
+      if (lastLoadedTokenRef.current === docLoadToken) {
+        setOutline(extractOutlineSections(editor.state.doc))
+        return
+      }
+      lastLoadedTokenRef.current = docLoadToken
+
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current)
+        syncTimerRef.current = null
+      }
+
       isProgrammaticLoad.current = true
       const md = useAppStore.getState().markdown
-      editor.commands.setContent(markdownToDoc(md), false)
+      try {
+        const nextDoc = editor.schema.nodeFromJSON(markdownToDoc(md))
+        const nextState = EditorState.create({
+          doc: nextDoc,
+          plugins: editor.state.plugins
+        })
+        editor.view.updateState(nextState)
+      } catch {
+        editor.commands.setContent(markdownToDoc(md), false)
+        const resetState = EditorState.create({
+          doc: editor.state.doc,
+          plugins: editor.state.plugins
+        })
+        editor.view.updateState(resetState)
+      }
+      setInTable(false)
+      setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev))
       setOutline(extractOutlineSections(editor.state.doc))
       requestAnimationFrame(() => {
         isProgrammaticLoad.current = false

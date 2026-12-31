@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { EditorState, Compartment } from '@codemirror/state'
+import { EditorState, Compartment, Transaction } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown as cmMarkdown } from '@codemirror/lang-markdown'
@@ -81,6 +81,8 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
 
     const themeId = useAppStore((s) => s.prefs.theme)
     const customThemes = useAppStore((s) => s.customThemes)
+    const docLoadToken = useAppStore((s) => s.docLoadToken)
+    const lastLoadedTokenRef = useRef<number>(docLoadToken)
 
     const isDark = (() => {
       const builtin = BUILTIN_THEMES.find((t) => t.id === themeId)
@@ -89,28 +91,30 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       return custom?.isDark ?? false
     })()
 
+    const createEditorExtensions = (dark: boolean) => [
+      lineNumbers(),
+      highlightActiveLine(),
+      drawSelection(),
+      history(),
+      bracketMatching(),
+      EditorView.lineWrapping,
+      cmMarkdown({ codeLanguages: languages }),
+      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      themeCompartment.current.of(dark ? oneDark : lightThemeExtension),
+      keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          onChangeRef.current(update.state.doc.toString())
+        }
+      })
+    ]
+
     useEffect(() => {
       if (!containerRef.current) return
 
       const state = EditorState.create({
         doc: value,
-        extensions: [
-          lineNumbers(),
-          highlightActiveLine(),
-          drawSelection(),
-          history(),
-          bracketMatching(),
-          EditorView.lineWrapping,
-          cmMarkdown({ codeLanguages: languages }),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-          themeCompartment.current.of(isDark ? oneDark : lightThemeExtension),
-          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-          EditorView.updateListener.of((update) => {
-            if (update.docChanged) {
-              onChangeRef.current(update.state.doc.toString())
-            }
-          })
-        ]
+        extensions: createEditorExtensions(isDark)
       })
 
       const view = new EditorView({
@@ -135,13 +139,29 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       })
     }, [isDark])
 
+    // 切换标签页或外部重载文档时，重建 EditorState 以彻底清空撤销历史，避免 Ctrl+Z 串文件
+    useEffect(() => {
+      const view = viewRef.current
+      if (!view || lastLoadedTokenRef.current === docLoadToken) return
+      lastLoadedTokenRef.current = docLoadToken
+      const latestMd = useAppStore.getState().markdown
+      view.setState(
+        EditorState.create({
+          doc: latestMd,
+          extensions: createEditorExtensions(isDark)
+        })
+      )
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [docLoadToken])
+
     useEffect(() => {
       const view = viewRef.current
       if (!view) return
       const current = view.state.doc.toString()
       if (current !== value) {
         view.dispatch({
-          changes: { from: 0, to: current.length, insert: value }
+          changes: { from: 0, to: current.length, insert: value },
+          annotations: Transaction.addToHistory.of(false)
         })
       }
     }, [value])
