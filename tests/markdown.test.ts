@@ -187,6 +187,45 @@ describe('Markdown <-> TipTap JSON round-trip converter', () => {
     expect(output).toContain('width="50%"')
     expect(output).toContain('[^1]: 这是脚注说明内容。')
   })
+
+  it('preserves inline HTML styled span badges and font color tags', () => {
+    const badgeStyle =
+      'background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:1px 6px;border-radius:4px;font-weight:600;white-space:nowrap;'
+    const input = [
+      `- <span style="${badgeStyle}">立即删除</span>：双端无需免鉴权`,
+      '',
+      '普通文字中的 <font color="#1d4ed8">蓝色高亮</font> 示例。'
+    ].join('\n')
+
+    const doc = markdownToDoc(input)
+    const listItemPara = doc.content?.[0]?.content?.[0]?.content?.[0]
+    const badgeNode = listItemPara?.content?.[0]
+    expect(badgeNode?.type).toBe('text')
+    expect(badgeNode?.text).toBe('立即删除')
+    expect(badgeNode?.marks?.[0]).toEqual({
+      type: 'inlineStyle',
+      attrs: {
+        tag: 'span',
+        style: badgeStyle,
+        color: null
+      }
+    })
+
+    const fontPara = doc.content?.[1]
+    const fontNode = fontPara?.content?.find((n) => n.text === '蓝色高亮')
+    expect(fontNode?.marks?.[0]).toEqual({
+      type: 'inlineStyle',
+      attrs: {
+        tag: 'font',
+        style: null,
+        color: '#1d4ed8'
+      }
+    })
+
+    const output = docToMarkdown(doc)
+    expect(output).toContain(`<span style="${badgeStyle}">立即删除</span>`)
+    expect(output).toContain('<font color="#1d4ed8">蓝色高亮</font>')
+  })
 })
 
 describe('computeDocumentStats', () => {

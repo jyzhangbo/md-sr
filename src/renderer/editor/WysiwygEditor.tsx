@@ -25,6 +25,7 @@ import { MathBlock, MathInline } from './extensions/MathExtensions'
 import { MermaidBlock } from './extensions/MermaidExtension'
 import { LocalAwareImage } from './extensions/ImageExtension'
 import { HighlightMark } from './extensions/HighlightMark'
+import { InlineStyleMark } from './extensions/InlineStyleMark'
 import { CalloutBlock } from './extensions/CalloutExtension'
 import { FrontmatterBlock } from './extensions/FrontmatterExtension'
 import { FootnoteDef, FootnoteRef } from './extensions/FootnoteExtensions'
@@ -193,6 +194,7 @@ export const WysiwygEditor = forwardRef<WysiwygHandle, WysiwygEditorProps>(
           allowBase64: true
         }),
         HighlightMark,
+        InlineStyleMark,
         Table.configure({
           resizable: true,
           cellMinWidth: 60,

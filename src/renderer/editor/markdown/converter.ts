@@ -95,6 +95,79 @@ function splitHighlightedText(text: string, activeMarks: TipTapMark[]): JSONCont
   return result
 }
 
+interface ParsedInlineStyleOpenTag {
+  tag: 'span' | 'font' | 'mark'
+  style: string | null
+  color: string | null
+}
+
+function parseHtmlAttr(tagText: string, attrName: string): string | null {
+  const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')
+  const match = tagText.match(re)
+  if (!match) return null
+  return (match[1] ?? match[2] ?? match[3] ?? '').trim() || null
+}
+
+/** 解析 <span style="..."> / <font color="..."> / <mark style="..."> 开标签 */
+function parseInlineStyleOpenTag(html: string): ParsedInlineStyleOpenTag | null {
+  const m = html.match(/^<(span|font|mark)\b([^>]*)>$/i)
+  if (!m) return null
+  const tag = m[1].toLowerCase() as 'span' | 'font' | 'mark'
+  const attrs = m[2] ?? ''
+  // 排除自闭合标签
+  if (/\/\s*$/.test(attrs)) return null
+  const style = parseHtmlAttr(attrs, 'style')
+  const color = tag === 'font' ? parseHtmlAttr(attrs, 'color') : null
+  if (!style && !color) return null
+  return { tag, style, color }
+}
+
+/** 匹配对应嵌套层级的闭合标签索引 */
+function findMatchingClosingHtmlIndex(
+  nodes: MdastNode[],
+  startIdx: number,
+  tag: 'span' | 'font' | 'mark'
+): number {
+  const openRe = new RegExp(`^<${tag}\\b[^>]*>$`, 'i')
+  const closeRe = new RegExp(`^<\\/${tag}\\s*>$`, 'i')
+  let depth = 1
+  for (let j = startIdx + 1; j < nodes.length; j++) {
+    if (nodes[j].type !== 'html') continue
+    const v = (nodes[j].value ?? '').trim()
+    if (closeRe.test(v)) {
+      depth -= 1
+      if (depth === 0) return j
+    } else if (openRe.test(v) && !/\/\s*>$/.test(v)) {
+      depth += 1
+    }
+  }
+  return -1
+}
+
+/** 解析独占一行的完整内联样式标签（如整行仅有一个 <span style="...">...</span>） */
+function parseStandaloneInlineStyleHtml(html: string): JSONContent | null {
+  const m = html.match(/^<(span|font|mark)\b([^>]*)>([\s\S]*?)<\/\1\s*>$/i)
+  if (!m) return null
+  const openInfo = parseInlineStyleOpenTag(`<${m[1]}${m[2]}>`)
+  if (!openInfo) return null
+  const innerText = m[3] ?? ''
+  if (!innerText) return null
+  return {
+    type: 'text',
+    text: innerText,
+    marks: [
+      {
+        type: 'inlineStyle',
+        attrs: {
+          tag: openInfo.tag,
+          style: openInfo.style,
+          color: openInfo.color
+        }
+      }
+    ]
+  }
+}
+
 function convertInlineNodes(nodes: MdastNode[], activeMarks: TipTapMark[] = []): JSONContent[] {
   const result: JSONContent[] = []
 
@@ -207,12 +280,36 @@ function convertInlineNodes(nodes: MdastNode[], activeMarks: TipTapMark[] = []):
             text: node.value ?? '',
             ...(activeMarks.length > 0 ? { marks: activeMarks } : {})
           })
-        } else if (node.value) {
-          result.push({
-            type: 'text',
-            text: node.value,
-            ...(activeMarks.length > 0 ? { marks: activeMarks } : {})
-          })
+        } else {
+          const styleOpen = parseInlineStyleOpenTag(val)
+          if (styleOpen) {
+            const closeIdx = findMatchingClosingHtmlIndex(nodes, i, styleOpen.tag)
+            if (closeIdx !== -1) {
+              const inner = nodes.slice(i + 1, closeIdx)
+              result.push(
+                ...convertInlineNodes(inner, [
+                  ...activeMarks,
+                  {
+                    type: 'inlineStyle',
+                    attrs: {
+                      tag: styleOpen.tag,
+                      style: styleOpen.style,
+                      color: styleOpen.color
+                    }
+                  }
+                ])
+              )
+              i = closeIdx
+              break
+            }
+          }
+          if (node.value) {
+            result.push({
+              type: 'text',
+              text: node.value,
+              ...(activeMarks.length > 0 ? { marks: activeMarks } : {})
+            })
+          }
         }
         break
       }
@@ -441,11 +538,16 @@ function convertBlockNodes(nodes: MdastNode[]): JSONContent[] {
         const imgNode = parseHtmlImgTag(val)
         if (imgNode) {
           result.push({ type: 'paragraph', content: [imgNode] })
-        } else if (node.value) {
-          result.push({
-            type: 'paragraph',
-            content: [{ type: 'text', text: node.value }]
-          })
+        } else {
+          const styledText = parseStandaloneInlineStyleHtml(val)
+          if (styledText) {
+            result.push({ type: 'paragraph', content: [styledText] })
+          } else if (node.value) {
+            result.push({
+              type: 'paragraph',
+              content: [{ type: 'text', text: node.value }]
+            })
+          }
         }
         break
       }
@@ -513,7 +615,8 @@ function wrapWithMarks(node: MdastNode, marks: TipTapMark[]): MdastNode[] {
     strike: 4,
     underline: 5,
     highlight: 6,
-    link: 7
+    inlineStyle: 7,
+    link: 8
   }
   const sorted = [...marks].sort(
     (a, b) => (priority[a.type] ?? 10) - (priority[b.type] ?? 10)
@@ -552,6 +655,24 @@ function wrapWithMarks(node: MdastNode, marks: TipTapMark[]): MdastNode[] {
           { type: 'html', value: '==' },
           ...current,
           { type: 'html', value: '==' }
+        ]
+        break
+      }
+      case 'inlineStyle': {
+        const tag =
+          mark.attrs?.tag === 'font' || mark.attrs?.tag === 'mark' ? mark.attrs.tag : 'span'
+        const attrParts: string[] = []
+        if (tag === 'font' && mark.attrs?.color) {
+          attrParts.push(`color="${String(mark.attrs.color)}"`)
+        }
+        if (mark.attrs?.style) {
+          attrParts.push(`style="${String(mark.attrs.style)}"`)
+        }
+        const openTag = attrParts.length > 0 ? `<${tag} ${attrParts.join(' ')}>` : `<${tag}>`
+        current = [
+          { type: 'html', value: openTag },
+          ...current,
+          { type: 'html', value: `</${tag}>` }
         ]
         break
       }
